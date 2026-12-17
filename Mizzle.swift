@@ -9339,37 +9339,87 @@ final class QuickMiniHotKey {
 
 struct QuickCaptureView: View {
     let ready: Bool
-    let onSave: (String) -> Void
+    /// Called with every non-empty note when you save. Each is sealed and moved into Notes on unlock.
+    let onSave: ([String]) -> Void
     let onCancel: () -> Void
-    @State private var text = ""
+
+    // Seven separate colour-coded notes, held while the panel is open. Switch with the dots at the top
+    // (or ⌘1–⌘7); saving seals each non-empty one and sends it to Notes.
+    @State private var slots: [String] = Array(repeating: "", count: 7)
+    @State private var active = 0
     @FocusState private var focused: Bool
 
+    /// A calm colour per note, used for its dot and a soft background wash.
+    static let slotColors: [Color] = [
+        Color(red: 0.72, green: 0.70, blue: 0.36),   // olive
+        Color(red: 0.42, green: 0.60, blue: 0.75),   // slate blue
+        Color(red: 0.80, green: 0.53, blue: 0.42),   // terracotta
+        Color(red: 0.42, green: 0.68, blue: 0.60),   // teal
+        Color(red: 0.66, green: 0.52, blue: 0.74),   // mauve
+        Color(red: 0.84, green: 0.64, blue: 0.36),   // amber
+        Color(red: 0.76, green: 0.47, blue: 0.56)    // rose
+    ]
+
+    private var accent: Color { Self.slotColors[active] }
+    private var text: String { slots[active] }
+    private func hasText(_ i: Int) -> Bool { !slots[i].trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    private var filledCount: Int { (0..<slots.count).filter { hasText($0) }.count }
+
+    private var counts: String {
+        let t = text
+        let chars = t.count
+        let words = t.split { $0 == " " || $0 == "\n" || $0 == "\t" || $0 == "\r" }.count
+        let lines = t.isEmpty ? 1 : t.reduce(1) { $1 == "\n" ? $0 + 1 : $0 }
+        return "\(lines) line\(lines == 1 ? "" : "s") \u{00B7} \(words) word\(words == 1 ? "" : "s") \u{00B7} \(chars) character\(chars == 1 ? "" : "s")"
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Image(systemName: "lock.fill").foregroundStyle(.secondary)
-                Text("Quick note").font(.headline)
+        VStack(spacing: 0) {
+            // Top bar: close, seven note dots, lock hint.
+            HStack(spacing: 10) {
+                Button { onCancel() } label: { Image(systemName: "xmark.circle.fill").font(.title3) }
+                    .buttonStyle(.plain).foregroundStyle(.secondary)
+                    .help("Close (Esc)")
                 Spacer()
-                Text("Encrypted. Goes into Notes when you unlock.").font(.caption).foregroundStyle(.secondary)
+                HStack(spacing: 10) {
+                    ForEach(0..<7, id: \.self) { i in
+                        let c = Self.slotColors[i]
+                        Circle()
+                            .fill(i == active ? c : c.opacity(hasText(i) ? 0.55 : 0.20))
+                            .frame(width: i == active ? 14 : 11, height: i == active ? 14 : 11)
+                            .overlay(Circle().stroke(c.opacity(hasText(i) ? 1 : 0), lineWidth: i == active ? 0 : 1))
+                            .overlay(Circle().stroke(Color.primary.opacity(i == active ? 0.6 : 0), lineWidth: 1.5))
+                            .contentShape(Circle())
+                            .onTapGesture { switchTo(i) }
+                            .help("Note \(i + 1)" + (hasText(i) ? " — has text" : "") + "  (\u{2318}\(i + 1))")
+                    }
+                }
+                Spacer()
+                Image(systemName: "lock.fill").foregroundStyle(.secondary)
+                    .help("Encrypted. Each note goes into Notes when you unlock.")
             }
+            .padding(.horizontal, 14).padding(.top, 12).padding(.bottom, 8)
+
             if ready {
-                TextEditor(text: $text)
-                    .font(.body)
+                TextEditor(text: $slots[active])
+                    .font(.system(size: 15))
+                    .scrollContentBackground(.hidden)
+                    .background(Color.clear)
                     .focused($focused)
-                    .overlay(RoundedRectangle(cornerRadius: 4).stroke(Color.secondary.opacity(0.3)))
+                    .padding(.horizontal, 8)
             } else {
                 Text("Quick notes need a one-time setup. Open Mizzle and unlock it once with the quick-note shortcut turned on, then this works even while the vault is locked.")
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                    .padding(14)
             }
-            HStack {
-                Button("Select all") {
-                    focused = true
-                    NSApp.sendAction(#selector(NSResponder.selectAll(_:)), to: nil, from: nil)
-                }
-                .disabled(!ready || text.isEmpty)
+
+            // Bottom strip: live count and actions.
+            HStack(spacing: 10) {
+                Circle().fill(accent).frame(width: 9, height: 9)
+                Text(counts).font(.caption).foregroundStyle(.secondary)
+                Spacer()
                 Button("Copy") {
-                    // Copies the selected text; with nothing selected it copies the whole note.
                     if let tv = NSApp.keyWindow?.firstResponder as? NSTextView, tv.selectedRange().length > 0 {
                         _ = copyEditorSelectionToClipboard()
                     } else {
@@ -9377,28 +9427,40 @@ struct QuickCaptureView: View {
                     }
                 }
                 .disabled(!ready || text.isEmpty)
-                Spacer()
-                Button("Cancel", action: onCancel).keyboardShortcut(.cancelAction)
-                Button("Save note  \u{2318}S") {
-                    let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
-                    if !t.isEmpty { onSave(t) } else { onCancel() }
-                }
-                .keyboardShortcut("s", modifiers: .command)
-                .disabled(!ready)
-                .background {
-                    // ⌘Return still works too.
-                    Button("") {
-                        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
-                        if !t.isEmpty { onSave(t) } else { onCancel() }
-                    }
-                    .keyboardShortcut(.return, modifiers: .command)
-                    .opacity(0).frame(width: 0, height: 0).disabled(!ready)
+                Button(filledCount > 1 ? "Save \(filledCount) notes  \u{2318}S" : "Save note  \u{2318}S") { saveAll() }
+                    .keyboardShortcut("s", modifiers: .command)
+                    .disabled(!ready || filledCount == 0)
+            }
+            .padding(.horizontal, 14).padding(.vertical, 10)
+            .background(.ultraThinMaterial)
+        }
+        .background(accent.opacity(0.14))
+        .animation(.easeInOut(duration: 0.18), value: active)
+        .frame(width: 520, height: 440)
+        .background {
+            ZStack {
+                Button("") { onCancel() }.keyboardShortcut(.cancelAction)
+                Button("") { saveAll() }.keyboardShortcut(.return, modifiers: .command).disabled(!ready)
+                ForEach(0..<7, id: \.self) { i in
+                    Button("") { switchTo(i) }
+                        .keyboardShortcut(KeyEquivalent(Character("\(i + 1)")), modifiers: .command)
                 }
             }
+            .opacity(0)
         }
-        .padding(14)
-        .frame(width: 440, height: 260)
         .onAppear { DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { focused = true } }
+    }
+
+    private func switchTo(_ i: Int) {
+        guard i >= 0, i < slots.count else { return }
+        active = i
+        DispatchQueue.main.async { focused = true }
+    }
+
+    private func saveAll() {
+        guard ready else { return }
+        let notes = slots.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+        if notes.isEmpty { onCancel() } else { onSave(notes) }
     }
 }
 
@@ -9412,7 +9474,7 @@ final class QuickCapturePanel: NSObject, NSWindowDelegate {
             panel.makeKey()
             return
         }
-        let p = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 440, height: 260),
+        let p = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 520, height: 440),
                         styleMask: [.titled, .closable, .utilityWindow, .nonactivatingPanel],
                         backing: .buffered, defer: false)
         p.title = "Mizzle quick note"
@@ -9425,10 +9487,12 @@ final class QuickCapturePanel: NSObject, NSWindowDelegate {
         p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
         p.contentView = NSHostingView(rootView: QuickCaptureView(
             ready: QuickCapture.isReady,
-            onSave: { [weak self] text in
-                if QuickCapture.append(text) {
+            onSave: { [weak self] notes in
+                var saved = 0
+                for n in notes where QuickCapture.append(n) { saved += 1 }
+                if saved > 0 {
                     NotificationCenter.default.post(name: .mizzleCaptureSaved, object: nil)
-                } else {
+                } else if !notes.isEmpty {
                     NSSound.beep()
                 }
                 self?.close()
