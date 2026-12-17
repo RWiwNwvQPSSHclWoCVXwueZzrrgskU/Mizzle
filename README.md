@@ -49,6 +49,18 @@ Download `Mizzle.zip`, unzip, and move `Mizzle.app` to your Applications folder.
 The app is ad-hoc signed; on first launch, right-click the app and choose **Open** to
 get past Gatekeeper.
 
+## Building
+
+Requires macOS and the Xcode Command Line Tools (`xcode-select --install`).
+
+```bash
+./build_app.sh
+```
+
+The script downloads VLCKit automatically (one time), compiles `Mizzle.swift` for both
+Apple Silicon and Intel, assembles `Mizzle.app`, signs it ad-hoc (no Apple Developer
+account needed), and zips it for sharing.
+
 ### Note on the cipher cascade
 
 The Serpent and Twofish implementations are written from scratch (Apple's CryptoKit does
