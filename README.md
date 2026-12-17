@@ -47,7 +47,7 @@ and music are kept encrypted on your own Mac — nothing leaves the machine.
 
 ### Also included
 
-- Encrypted photo albums, notes, a journal, contacts, a wallet, two-factor (TOTP) codes.
+- Encrypted photo albums, notes, a journal, contacts, a wallet and two-factor (TOTP) codes.
 - Default vault location: `~/Documents/Mizzle/mizzle.bin` (changeable in the app).
 
 ### Install
