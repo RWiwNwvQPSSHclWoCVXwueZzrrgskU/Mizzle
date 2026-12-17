@@ -8,6 +8,12 @@
 # Put this script in the same folder as Mizzle.swift.
 # Requires the Xcode Command Line Tools (xcode-select --install).
 #
+# OPTIONAL: an app icon. Drop one of these next to this script and it is baked into the app
+#   (Dock and Finder), surviving every rebuild:
+#     * Mizzle.icns            - used as-is, or
+#     * AppIcon.png / icon.png - ideally 1024x1024; converted to .icns automatically.
+#   Without one the app builds exactly as before, with the default icon.
+#
 # OPTIONAL: playing mkv, avi, webm, wmv, flv and other formats macOS can't play.
 #   Mizzle uses VLCKit (VideoLAN's player engine) for those. To turn it on:
 #     1. Download VLCKit for macOS from VideoLAN (https://code.videolan.org/videolan/VLCKit , or the
@@ -113,6 +119,44 @@ if [ -n "$VLC_FW" ]; then
     ditto "$VLC_FW" "$APP_NAME.app/Contents/Frameworks/VLCKit.framework"
 fi
 
+# --- app icon (optional) --------------------------------------------------------------------
+# Embeds Resources/Mizzle.icns and adds the icon keys to Info.plist, if an icon file is present.
+ICON_PLIST=""
+emit_icon_keys() {
+    ICON_PLIST="    <key>CFBundleIconFile</key>
+    <string>$APP_NAME</string>
+    <key>CFBundleIconName</key>
+    <string>$APP_NAME</string>"
+}
+ICON_PNG=""
+if [ -f "$APP_NAME.icns" ]; then
+    echo "Adding app icon ($APP_NAME.icns)..."
+    cp "$APP_NAME.icns" "$APP_NAME.app/Contents/Resources/$APP_NAME.icns"
+    emit_icon_keys
+else
+    for cand in "AppIcon.png" "icon.png" "$APP_NAME.png"; do
+        if [ -f "$cand" ]; then ICON_PNG="$cand"; break; fi
+    done
+    if [ -n "$ICON_PNG" ]; then
+        if command -v iconutil >/dev/null 2>&1 && command -v sips >/dev/null 2>&1; then
+            echo "Building app icon from $ICON_PNG..."
+            rm -rf .iconset && mkdir -p .iconset
+            for s in 16 32 128 256 512; do
+                sips -z "$s" "$s"           "$ICON_PNG" --out ".iconset/icon_${s}x${s}.png"    >/dev/null 2>&1 || true
+                sips -z "$((s*2))" "$((s*2))" "$ICON_PNG" --out ".iconset/icon_${s}x${s}@2x.png" >/dev/null 2>&1 || true
+            done
+            if iconutil -c icns .iconset -o "$APP_NAME.app/Contents/Resources/$APP_NAME.icns" 2>/dev/null; then
+                emit_icon_keys
+            else
+                echo "  Could not build the icon (iconutil failed); building without a custom icon."
+            fi
+            rm -rf .iconset
+        else
+            echo "  Found $ICON_PNG but sips/iconutil are missing; building without a custom icon."
+        fi
+    fi
+fi
+
 echo "Writing Info.plist..."
 cat > "$APP_NAME.app/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -133,6 +177,7 @@ cat > "$APP_NAME.app/Contents/Info.plist" <<PLIST
     <string>$VERSION</string>
     <key>CFBundleVersion</key>
     <string>1</string>
+$ICON_PLIST
     <key>LSMinimumSystemVersion</key>
     <string>$MIN_MACOS</string>
     <key>NSHighResolutionCapable</key>

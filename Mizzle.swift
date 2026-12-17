@@ -23098,6 +23098,10 @@ struct ContentView: View {
                             }
                         } label: {
                             HStack(spacing: 7) {
+                                Text("\(i + 1)")
+                                    .font(.caption2.monospacedDigit())
+                                    .foregroundStyle(selectedTab == i ? Color.white.opacity(0.85) : Color.secondary)
+                                    .frame(minWidth: 16, alignment: .trailing)
                                 if !storeIcon(i).isEmpty {
                                     Image(systemName: storeIcon(i))
                                         .font(.caption)
@@ -27550,10 +27554,11 @@ struct ContentView: View {
         entryIndex >= 0 ? entryList[entryIndex] : nil
     }
 
-    private func entryTitle(_ e: LoginDetails) -> String {
+    private func entryTitle(_ e: LoginDetails, number: Int? = nil) -> String {
         if !e.title.isEmpty { return e.title }
         if !e.username.isEmpty { return e.username }
         if !e.url.isEmpty { return e.url }
+        if let number { return "Entry \(number)" }
         return "New entry"
     }
 
@@ -27862,7 +27867,11 @@ struct ContentView: View {
                             selectedEntry = i
                         } label: {
                             HStack(spacing: 6) {
-                                Label(entryTitle(entry), systemImage: entry.icon.isEmpty ? "key" : entry.icon)
+                                Text("\(i + 1)")
+                                    .font(.caption2.monospacedDigit())
+                                    .foregroundStyle(entryIndex == i ? Color.white.opacity(0.85) : Color.secondary)
+                                    .frame(minWidth: 16, alignment: .trailing)
+                                Label(entryTitle(entry, number: i + 1), systemImage: entry.icon.isEmpty ? "key" : entry.icon)
                                     .lineLimit(1)
                                     .truncationMode(.tail)
                                 Spacer(minLength: 0)
@@ -27995,7 +28004,7 @@ struct ContentView: View {
             Button("Rename", action: commitRenameEntry)
             Button("Cancel", role: .cancel) {}
         }
-        .alert("Remove \(currentEntry.map { entryTitle($0) } ?? "this entry")?", isPresented: $showRemoveEntryConfirm) {
+        .alert("Remove \(currentEntry.map { entryTitle($0, number: entryIndex + 1) } ?? "this entry")?", isPresented: $showRemoveEntryConfirm) {
             Button("Remove", role: .destructive) { removeEntry() }
             Button("Cancel", role: .cancel) {}
         } message: {
