@@ -6221,6 +6221,7 @@ struct MusicEqualizerView: View {
     @ObservedObject var player: MusicPlayer
     @State private var showSave = false
     @State private var presetDraft = ""
+    @State private var showDynamicsHelp = false
     @AppStorage("eqCurveDrag") private var curveDrag = false
 
     var body: some View {
@@ -6344,6 +6345,14 @@ struct MusicEqualizerView: View {
     /// Compressor, limiter and loudness compensation.
     private var dynamicsControls: some View {
         VStack(spacing: 6) {
+            HStack(spacing: 6) {
+                Text("Dynamics & loudness").font(.caption).foregroundStyle(.secondary)
+                Button { showDynamicsHelp = true } label: { Image(systemName: "questionmark.circle") }
+                    .buttonStyle(.plain)
+                    .help("What do these do?")
+                    .popover(isPresented: $showDynamicsHelp, arrowEdge: .trailing) { dynamicsHelp }
+                Spacer()
+            }
             HStack {
                 Toggle("Compressor", isOn: $player.compressorOn).frame(width: 110, alignment: .leading)
                 Slider(value: $player.compressorAmount, in: 0...1).disabled(!player.compressorOn)
@@ -6361,6 +6370,31 @@ struct MusicEqualizerView: View {
                 Text(player.loudComp == 0 ? "Off" : "\(Int(player.loudComp * 100))%").font(.caption.monospacedDigit()).frame(width: 44, alignment: .trailing)
             }
             .help("Adds bass and treble when the volume is low, because ears are less sensitive to them then. The quieter you play, the more it adds.")
+        }
+    }
+
+    /// The pop-up help shown by the "?" next to the dynamics controls.
+    private var dynamicsHelp: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Compressor, limiter & loudness").font(.headline)
+            dynamicsHelpRow("Compressor",
+                "Evens out the volume: it turns the loudest moments down and lifts the quietest ones, so the gap between a quiet verse and a loud chorus shrinks. A higher amount squeezes the sound more. Good for late-night or background listening and on small speakers.")
+            dynamicsHelpRow("Limiter",
+                "A safety ceiling. It sets a hard maximum the sound can never cross, catching sudden sharp peaks \u{2014} a cymbal crash, a drum hit \u{2014} before they distort or \u{201C}clip\u{201D}. Everything below the ceiling passes through untouched.")
+            dynamicsHelpRow("Loudness",
+                "Makes quiet playback sound full instead of thin. Your ears are naturally less sensitive to bass and treble at low volume, so this adds some of them back \u{2014} but only while the volume is low. The quieter you play, the more it adds.")
+            Text("Tip: toggle each one on and off while a song plays to hear exactly what it does.")
+                .font(.footnote).foregroundStyle(.secondary)
+        }
+        .padding(16)
+        .frame(width: 360)
+    }
+
+    private func dynamicsHelpRow(_ title: String, _ body: String) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title).font(.subheadline.bold())
+            Text(body).font(.callout).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 
