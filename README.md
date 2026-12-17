@@ -1,48 +1,62 @@
-# Mizzle
+## Mizzle 1.0
 
-A local, encrypted vault app for macOS. Your text, logins, photos, notes, bookmarks,
-videos and music stay encrypted on your own Mac — nothing leaves the machine.
+A local, encrypted vault for macOS. Your text, logins, photos, notes, bookmarks, videos
+and music are kept encrypted on your own Mac — nothing leaves the machine.
 
-## Features
+### Encryption
 
-- **One password unlocks everything.** Stores, logins, photos, notes, a journal,
-  contacts, a wallet, bookmarks, a video player and a music player — all kept encrypted.
-- **Choice of encryption** (set when a vault is created):
-  - **AES-256-GCM** (default)
-  - **AES-256 + ChaCha20-Poly1305** — two independent, authenticated ciphers
-  - **AES-256 · Serpent-256 · Twofish-256** — a VeraCrypt-style three-cipher cascade
-- **Key derivation:** PBKDF2-HMAC-SHA256 with a per-vault random salt.
-- **Extra protection:** optional second password, keyfile, a hidden **decoy vault**,
-  and read-only unlock.
-- **Bookmarks:** quick encrypted links to the sites you sign in to, openable in your browser.
-- **Video player:** plays local files (library/favourites/ratings kept on this Mac, outside
-  the vault) and can be used while the vault is locked; vault-stored videos and notes stay encrypted.
-- **Backups:** full encrypted backup folders, plus a single-file encrypted "everything" export.
+- **Three cipher choices, set when a vault is created:**
+  - **AES-256-GCM** — the default; fast, hardware-accelerated, no known practical attack.
+  - **AES-256 + ChaCha20-Poly1305** — two independent, authenticated ciphers layered together.
+  - **AES-256 · Serpent-256 · Twofish-256** — a VeraCrypt-style three-cipher cascade.
+- Keys are derived from your password with **PBKDF2-HMAC-SHA256** and a per-vault random salt.
+- Every item — the vault body, attachments, thumbnails and photos — is sealed with the
+  chosen cipher. The cipher in use is shown in **About Mizzle** and in **Settings**.
+- Existing AES-256 vaults are fully backward compatible and open unchanged.
 
-## Building
+### Security extras
 
-Requires macOS and the Xcode Command Line Tools (`xcode-select --install`).
+- Optional **second password** and **keyfile** to unlock.
+- A hidden **decoy vault** — a separate password opens a different vault, indistinguishable
+  from the outside.
+- **Read-only unlock** (first password blank + second password).
+- Closing the main window **re-locks the vault**.
+- **Encrypted backups:** full backup folders plus a single-file encrypted "everything" export.
 
-```bash
-./build_app.sh
-```
+### Bookmarks
 
-The script downloads VLCKit automatically (one time), compiles `Mizzle.swift` for both
-Apple Silicon and Intel, assembles `Mizzle.app`, signs it ad-hoc (no Apple Developer
-account needed), and zips it for sharing.
+- Quick, encrypted links to the sites you sign in to often.
+- A **Links** dropdown opens any saved site in your browser in one click.
+- Add, rename, filter, and **drag to reorder**; scales comfortably to 100+ entries.
+- A **Save** button persists changes without closing the window.
 
-## Default vault location
+### Video player
 
-`~/Documents/Mizzle/mizzle.bin` (you can choose another location in the app).
+- Plays ordinary video files straight from your Mac (library, favourites, ratings and
+  resume points are kept on this Mac, outside the vault).
+- Can be opened and used **while the vault is locked**, and keeps playing after the main
+  window is closed. Vault-stored videos and encrypted bookmarks stay locked until you unlock.
 
-## Note on the cipher cascade
+### Also included
+
+- Encrypted photo albums, notes, a journal, contacts, a wallet, two-factor (TOTP) codes,
+  and a built-in music player with playlists and an equalizer.
+- Default vault location: `~/Documents/Mizzle/mizzle.bin` (changeable in the app).
+
+### Install
+
+Download `Mizzle.zip`, unzip, and move `Mizzle.app` to your Applications folder.
+The app is ad-hoc signed; on first launch, right-click the app and choose **Open** to
+get past Gatekeeper.
+
+### Note on the cipher cascade
 
 The Serpent and Twofish implementations are written from scratch (Apple's CryptoKit does
-not provide them) and verified against the official NESSIE / Twofish test vectors. They are
-not constant-time, so the cascade modes are best treated as experimental defense-in-depth;
-AES-256-GCM alone has no known practical attack and remains the recommended default.
+not include them) and verified against the official NESSIE / Twofish test vectors. They are
+not constant-time, so the cascade modes are best treated as experimental defense-in-depth.
+AES-256-GCM alone remains the recommended default.
 
-## ⚠️ If you forget your password
+### ⚠️ No password recovery
 
-Nothing can be recovered. There is no backdoor and no reset. Keep your password somewhere
-safe, such as a password manager.
+If you forget your password, nothing can be recovered — there is no backdoor and no reset.
+Keep it somewhere safe, such as a password manager.
