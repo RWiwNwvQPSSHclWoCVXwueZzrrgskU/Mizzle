@@ -1,0 +1,38 @@
+# ── Build output ───────────────────────────────────────────────
+Mizzle.app/
+Mizzle.zip
+build/
+*.o
+cascadetest
+# throwaway crypto test harness (the file that just calls cascadeSelfTest())
+main.swift
+
+# ── VLCKit (downloaded by build_app.sh — large binary, re-fetched on build) ──
+.vlc_download/
+VLCKit-master/
+VLCKit-master.zip
+*.xcframework/
+
+# ── Vault & sensitive data — NEVER commit these ────────────────
+*.bin
+*.mzl
+*.mzx
+*.mzatt
+*.mzs
+*.enc
+secret.bin
+mizzle.bin
+Vault.mzl
+*.keyfile
+
+# ── macOS junk ─────────────────────────────────────────────────
+.DS_Store
+.AppleDouble
+.LSOverride
+
+# ── Xcode (only if you also open it in Xcode) ──────────────────
+xcuserdata/
+*.xcuserstate
+DerivedData/
+.swiftpm/
+*.xcworkspace/xcuserdata/
