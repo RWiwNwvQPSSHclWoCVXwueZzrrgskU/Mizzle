@@ -1,7 +1,6 @@
 ## Mizzle 1.0
 
-A local, encrypted vault for macOS. Your text, logins, photos, notes, bookmarks, videos
-and music are kept encrypted on your own Mac — nothing leaves the machine.
+A private vault for your whole digital life — encrypted on your Mac, and nowhere else. No cloud, no accounts, nothing synced.
 
 ### Encryption
 
@@ -44,6 +43,12 @@ and music are kept encrypted on your own Mac — nothing leaves the machine.
 - Studio extras: a **compressor**, a **limiter**, **loudness compensation**, and an **A/B compare** switch so you can hear each change on and off.
 - A live **visualiser** (spectrum bars and waveform), album art, lyrics, star ratings, play counts, and watched folders for your library.
 - Like the video player, music **keeps playing while the vault is locked** and after the player window is closed. Songs stored inside the vault stay locked until you unlock; the library details live in their own fast file (or inside the vault, if you choose).
+
+### Quick note
+
+- Jot a note from any app with **⌃⌥⌘N**, without unlocking the vault.
+- **Seven colour-coded notes** in one panel — switch with the dots at the top (or ⌘1–⌘7) and keep several going at once.
+- Each note is **sealed with a public key** the moment you write it, so it stays encrypted even while the vault is locked, then moves into **Notes** the next time you unlock.
 
 ### Also included
 
