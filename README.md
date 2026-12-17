@@ -1,7 +1,6 @@
 ## Mizzle 1.0
 
-A local, encrypted vault for macOS. Your text, logins, photos, notes, bookmarks, videos
-and music are kept encrypted on your own Mac — nothing leaves the machine.
+A private vault for your whole digital life — encrypted on your Mac, and nowhere else. No cloud, no accounts, nothing synced.
 
 ### Encryption
 
