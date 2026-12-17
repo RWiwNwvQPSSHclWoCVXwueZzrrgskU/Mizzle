@@ -12211,10 +12211,15 @@ final class PreviewWindowController: NSObject, NSWindowDelegate {
         windows.values.contains { $0 === window }
     }
 
-    /// The Mizzle windows that are not previews (the main window, normally just one).
+    /// The real SwiftUI main window, captured when ContentView appears (weak, so it clears when closed).
+    weak var trueMainWindow: NSWindow?
+
+    /// The Mizzle main window, if it is open. Found by the direct reference above rather than a heuristic,
+    /// so auxiliary windows (video, music, journal) are never mistaken for it — which previously stopped
+    /// "Show Mizzle" from reopening the main window while a video window was still open.
     var mainWindows: [NSWindow] {
-        NSApp.windows.filter { !isPreview($0) && $0.identifier != Moffer.Windows.identifier
-            && $0.canBecomeMain && ($0.isVisible || $0.isMiniaturized) }
+        if let w = trueMainWindow, w.isVisible || w.isMiniaturized { return [w] }
+        return []
     }
 
     func close(_ id: UUID) {
@@ -22089,7 +22094,7 @@ struct ContentView: View {
             if mode != .unlocked { showPasswords = false; passwordsEditing = false; passwordsDraft = "" }
         }
         .onChange(of: selectedTab) { _ in if !passwordsEditing { showPasswords = false } }
-        .background(WindowConfigurator(hideFromCapture: hideFromCapture, onWindow: { tracker.window = $0; installCloseGuard($0); MainWindowSizer.sizeOnce($0) }))
+        .background(WindowConfigurator(hideFromCapture: hideFromCapture, onWindow: { tracker.window = $0; PreviewWindowController.shared.trueMainWindow = $0; installCloseGuard($0); MainWindowSizer.sizeOnce($0) }))
         .overlay {
             if isCovered && coverWhenInactive && mode != .setup && mode != .locked { coverView }
         }
