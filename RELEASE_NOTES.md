@@ -37,10 +37,17 @@ and music are kept encrypted on your own Mac — nothing leaves the machine.
 - Can be opened and used **while the vault is locked**, and keeps playing after the main
   window is closed. Vault-stored videos and encrypted bookmarks stay locked until you unlock.
 
+### Audio player
+
+- A full **music player** built in, with **playlists**, a **play queue**, shuffle and repeat. Plays **MP3, AAC/M4A, ALAC, FLAC, WAV and AIFF**.
+- A **24-band graphic equalizer** with ready-made presets, plus separate **bass** and **treble** tone controls and an auto-preamp that keeps the loudest settings from clipping.
+- Studio extras: a **compressor**, a **limiter**, **loudness compensation**, and an **A/B compare** switch so you can hear each change on and off.
+- A live **visualiser** (spectrum bars and waveform), album art, lyrics, star ratings, play counts, and watched folders for your library.
+- Like the video player, music **keeps playing while the vault is locked** and after the player window is closed. Songs stored inside the vault stay locked until you unlock; the library details live in their own fast file (or inside the vault, if you choose).
+
 ### Also included
 
-- Encrypted photo albums, notes, a journal, contacts, a wallet, two-factor (TOTP) codes,
-  and a built-in music player with playlists and an equalizer.
+- Encrypted photo albums, notes, a journal, contacts, a wallet and two-factor (TOTP) codes.
 - Default vault location: `~/Documents/Mizzle/mizzle.bin` (changeable in the app).
 
 ### Install
