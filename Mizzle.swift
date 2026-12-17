@@ -21652,7 +21652,7 @@ struct AboutSheet: View {
                     Text("Version \(version)").font(.footnote).foregroundStyle(.secondary)
                 }
             }
-            Text("Your text, logins, photos and notes are kept encrypted on this Mac, unlocked with one password. Nothing leaves this computer.")
+            Text("A private vault for your whole digital life — encrypted on your Mac, and nowhere else. No cloud, no accounts, nothing synced.")
                 .font(.callout).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             GroupBox("About this vault") {
