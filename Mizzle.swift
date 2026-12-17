@@ -13528,6 +13528,15 @@ final class VideoLibraryWindow: NSObject, NSWindowDelegate {
         host?.rootView = view
     }
 
+    /// Brings the Videos window to the front if it is open. Works even when Mizzle's main window is closed,
+    /// because it acts on this window directly rather than going through the main view.
+    func bringToFront() {
+        guard let window else { return }
+        NSApp.activate(ignoringOtherApps: true)
+        if window.isMiniaturized { window.deminiaturize(nil) }
+        window.makeKeyAndOrderFront(nil)
+    }
+
     func close() {
         window?.close()
     }
@@ -17406,7 +17415,15 @@ struct VideoQueueView: View {
             Toggle(isOn: Binding(get: { queue.onTop }, set: { VideoQueueWindow.shared.setOnTop($0) })) {
                 Image(systemName: "pin")
             }.toggleStyle(.button).help("Keep this window on top")
-            Button { NotificationCenter.default.post(name: .mizzleOpenVideoLibrary, object: nil) } label: {
+            Button {
+                // If the Videos window is open (even with Mizzle's main window closed), bring it straight to the
+                // front. Only ask the main view to build/open it when it isn't already open.
+                if VideoLibraryWindow.shared.isOpen {
+                    VideoLibraryWindow.shared.bringToFront()
+                } else {
+                    NotificationCenter.default.post(name: .mizzleOpenVideoLibrary, object: nil)
+                }
+            } label: {
                 Image(systemName: "sidebar.right").font(.system(size: 20)).padding(.horizontal, 6).padding(.vertical, 3)
             }
             .help("Show the playlist (in the Videos window)")
