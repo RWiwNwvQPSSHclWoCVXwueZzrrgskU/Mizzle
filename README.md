@@ -29,20 +29,13 @@ A private vault for your whole digital life — encrypted on your Mac, and nowhe
 - Add, rename, filter, and **drag to reorder**; scales comfortably to 100+ entries.
 - A **Save** button persists changes without closing the window.
 
-### Video player
+### Music and video
 
-- Plays ordinary video files straight from your Mac (library, favourites, ratings and
-  resume points are kept on this Mac, outside the vault).
-- Can be opened and used **while the vault is locked**, and keeps playing after the main
-  window is closed. Vault-stored videos and encrypted bookmarks stay locked until you unlock.
-
-### Audio player
-
-- A full **music player** built in, with **playlists**, a **play queue**, shuffle and repeat. Plays **MP3, AAC/M4A, ALAC, FLAC, WAV and AIFF**.
-- A **24-band graphic equalizer** with ready-made presets, plus separate **bass** and **treble** tone controls and an auto-preamp that keeps the loudest settings from clipping.
-- Studio extras: a **compressor**, a **limiter**, **loudness compensation**, and an **A/B compare** switch so you can hear each change on and off.
-- A live **visualiser** (spectrum bars and waveform), album art, lyrics, star ratings, play counts, and watched folders for your library.
-- Like the video player, music **keeps playing while the vault is locked** and after the player window is closed. Songs stored inside the vault stay locked until you unlock; the library details live in their own fast file (or inside the vault, if you choose).
+- Mizzle is now the vault only. The music and video players are separate apps, each with
+  its own menu bar icon:
+  - **[Mizzle Audio](https://github.com/RWiwNwvQPSSHclWoCVXwueZzrrgskU/MizzleAudio)**: the music player, with playlists, equalizer, visualiser and mini player.
+  - **[Mizzle Video](https://github.com/RWiwNwvQPSSHclWoCVXwueZzrrgskU/MizzleVideo)**: the video library and player, with VLC support for MKV, AVI, WebM and more.
+- Videos stored inside the vault still play in Mizzle, in its own encrypted player.
 
 ### Also included
 
@@ -63,7 +56,7 @@ Requires macOS and the Xcode Command Line Tools (`xcode-select --install`).
 ./build_app.sh
 ```
 
-The script downloads VLCKit automatically (one time), compiles `Mizzle.swift` for both
+The script compiles `Mizzle.swift` for both
 Apple Silicon and Intel, assembles `Mizzle.app`, signs it ad-hoc (no Apple Developer
 account needed), and zips it for sharing.
 
