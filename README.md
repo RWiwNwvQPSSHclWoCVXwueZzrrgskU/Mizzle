@@ -45,8 +45,12 @@ A private vault for your whole digital life — encrypted on your Mac, and nowhe
 ### Install
 
 Download `Mizzle.zip`, unzip, and move `Mizzle.app` to your Applications folder.
-The app is ad-hoc signed; on first launch, right-click the app and choose **Open** to
-get past Gatekeeper.
+
+### Opening it the first time
+
+The app is ad-hoc signed but not notarized by Apple (that needs a paid developer account), so macOS
+warns you the first time you open it. Right-click the app and choose **Open**. If macOS still won't
+open it, go to **System Settings → Privacy & Security**, scroll down and click **Open Anyway**.
 
 ## Building
 
@@ -71,3 +75,8 @@ AES-256-GCM alone remains the recommended default.
 
 If you forget your password, nothing can be recovered — there is no backdoor and no reset.
 Keep it somewhere safe, such as a password manager.
+
+## Licence
+
+Released under the GNU General Public License v3.0. See [LICENSE](LICENSE). This software comes with
+no warranty.
