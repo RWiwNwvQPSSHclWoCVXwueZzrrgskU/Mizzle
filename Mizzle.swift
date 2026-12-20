@@ -159,6 +159,10 @@ import MediaPlayer
 import UserNotifications
 import IOKit.pwr_mgt
 
+/// SwiftUI's @State under another name. From the macOS 27 SDK on, "@State" is a macro whose plug-in comes only with
+/// Xcode, not with the command line tools. The property wrapper itself is still there, and this name reaches it directly.
+typealias ViewState<Value> = SwiftUI.State<Value>
+
 // MARK: - Data
 
 /// Details about one attachment. These live in the (small) main vault file; the attachment's bytes live in
@@ -346,8 +350,8 @@ struct PhotoThumbView: View {
     let photo: AttachmentInfo
     let keyData: Data
     var blurUntilHover = false
-    @State private var image: NSImage?
-    @State private var hovering = false
+    @ViewState private var image: NSImage?
+    @ViewState private var hovering = false
 
     var body: some View {
         ZStack {
@@ -420,8 +424,8 @@ struct PhotoDetailsSheet: View {
     let photo: AttachmentInfo
     var onSave: (String, [String]) -> Void
     var onCancel: () -> Void
-    @State private var caption = ""
-    @State private var tags = ""
+    @ViewState private var caption = ""
+    @ViewState private var tags = ""
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -489,18 +493,18 @@ struct PhotoGallerySheet: View {
     @AppStorage("photoSort") private var sortRaw = PhotoSort.added.rawValue
     @AppStorage("photoBlur") private var blurPreviews = false
     @AppStorage("photoStripGPS") private var stripLocation = true
-    @State private var pickingFromPhotosApp = false
-    @State private var selectedAlbum: UUID?          // nil (with no smart album) = all photos
-    @State private var smart: PhotoSmart?
-    @State private var selection = Set<UUID>()
-    @State private var newestFirst = false
-    @State private var search = ""
-    @State private var showNew = false
-    @State private var showRename = false
-    @State private var showDelete = false
-    @State private var nameDraft = ""
-    @State private var actionAlbum: UUID?
-    @State private var detailsFor: AttachmentInfo?
+    @ViewState private var pickingFromPhotosApp = false
+    @ViewState private var selectedAlbum: UUID?          // nil (with no smart album) = all photos
+    @ViewState private var smart: PhotoSmart?
+    @ViewState private var selection = Set<UUID>()
+    @ViewState private var newestFirst = false
+    @ViewState private var search = ""
+    @ViewState private var showNew = false
+    @ViewState private var showRename = false
+    @ViewState private var showDelete = false
+    @ViewState private var nameDraft = ""
+    @ViewState private var actionAlbum: UUID?
+    @ViewState private var detailsFor: AttachmentInfo?
 
     private var sort: PhotoSort { PhotoSort(rawValue: sortRaw) ?? .added }
 
@@ -3687,8 +3691,8 @@ struct QuickCaptureView: View {
 
     // Seven separate colour-coded notes, held while the panel is open. Switch with the dots at the top
     // (or ⌘1–⌘7); saving seals each non-empty one and sends it to Notes.
-    @State private var slots: [String] = Array(repeating: "", count: 7)
-    @State private var active = 0
+    @ViewState private var slots: [String] = Array(repeating: "", count: 7)
+    @ViewState private var active = 0
     @FocusState private var focused: Bool
 
     /// A calm colour per note, used for its dot and a soft background wash.
@@ -4198,9 +4202,9 @@ struct PasswordGeneratorView: View {
     var onCopy: (String) -> Void
     var note: String?
 
-    @State private var options = PasswordGenerator.Options()
-    @State private var password = ""
-    @State private var justCopied = false
+    @ViewState private var options = PasswordGenerator.Options()
+    @ViewState private var password = ""
+    @ViewState private var justCopied = false
 
     private func binding<T>(_ keyPath: WritableKeyPath<PasswordGenerator.Options, T>) -> Binding<T> {
         Binding(
@@ -4359,7 +4363,7 @@ struct PasswordGeneratorView: View {
 struct SidebarResizeHandle: View {
     @Binding var width: Double
     let range: ClosedRange<Double>
-    @State private var startWidth: Double?
+    @ViewState private var startWidth: Double?
 
     var body: some View {
         Rectangle()
@@ -4395,8 +4399,8 @@ struct EntryTextArea: View {
     /// Copies the text selected in the box (the main window adds it to its clipboard panel).
     var onCopy: (() -> Void)? = nil
 
-    @State private var editing = false
-    @State private var draft = ""
+    @ViewState private var editing = false
+    @ViewState private var draft = ""
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -4462,8 +4466,8 @@ struct LoginDetailsPanel: View {
     var live: Binding<LoginDetails>? = nil
 
     @AppStorage("showLoginPanel") private var expanded = true
-    @State private var editing = false
-    @State private var localDraft = LoginDetails()
+    @ViewState private var editing = false
+    @ViewState private var localDraft = LoginDetails()
     private var draft: LoginDetails {
         get { live?.wrappedValue ?? localDraft }
         nonmutating set { if let live { live.wrappedValue = newValue } else { localDraft = newValue } }
@@ -4472,10 +4476,10 @@ struct LoginDetailsPanel: View {
         Binding(get: { draft }, set: { draft = $0 })
     }
     private var isEditingNow: Bool { live != nil || editing }
-    @State private var reveal = false
-    @State private var revealedFields: Set<UUID> = []
-    @State private var showHistory = false
-    @State private var showClearHistory = false
+    @ViewState private var reveal = false
+    @ViewState private var revealedFields: Set<UUID> = []
+    @ViewState private var showHistory = false
+    @ViewState private var showClearHistory = false
     static let maxCustomFields = 30
 
     var body: some View {
@@ -4752,7 +4756,7 @@ struct GenerateButton: View {
     var onCopy: (String) -> Void
     var note: String?
 
-    @State private var showing = false
+    @ViewState private var showing = false
 
     var body: some View {
         Button { showing = true } label: {
@@ -4807,11 +4811,11 @@ struct ExportPasswordSheet: View {
     var onSubmit: (String, Bool) async -> String?
     var onCancel: () -> Void
 
-    @State private var password = ""
-    @State private var confirm = ""
-    @State private var includeSettings = true
-    @State private var working = false
-    @State private var error: String?
+    @ViewState private var password = ""
+    @ViewState private var confirm = ""
+    @ViewState private var includeSettings = true
+    @ViewState private var working = false
+    @ViewState private var error: String?
 
     /// The export holds your store text and settings, so a short password would be the easy way in.
     static let minimumLength = 12
@@ -4923,9 +4927,9 @@ struct DecryptedExportView: View {
     var onRestoreEverything: () async -> String?
     var onClose: () -> Void
 
-    @State private var showRestoreAll = false
-    @State private var working = false
-    @State private var error: String?
+    @ViewState private var showRestoreAll = false
+    @ViewState private var working = false
+    @ViewState private var error: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -4996,8 +5000,8 @@ struct DecryptedExportView: View {
 /// the background) when the folder itself changes, which happens whenever an attachment is added, replaced
 /// or removed, so it stays cheap even with many attachments.
 struct VaultSizeLabel: View {
-    @State private var vaultBytes: Int64? = VaultSizeLabel.fileSize(Vault.fileURL)
-    @State private var attachmentBytes: Int64?
+    @ViewState private var vaultBytes: Int64? = VaultSizeLabel.fileSize(Vault.fileURL)
+    @ViewState private var attachmentBytes: Int64?
 
     private static func fileSize(_ url: URL) -> Int64? {
         guard let attributes = try? FileManager.default.attributesOfItem(atPath: url.path),
@@ -5060,8 +5064,8 @@ struct CopyablePasswordField: View {
     @Binding var text: String
     var onCopy: (String) -> Void
 
-    @State private var revealed = false
-    @State private var copied = false
+    @ViewState private var revealed = false
+    @ViewState private var copied = false
 
     var body: some View {
         HStack(spacing: 8) {
@@ -5677,7 +5681,7 @@ struct ShortcutHelpView: View {
         ])
     ]
 
-    @State private var tab = 0
+    @ViewState private var tab = 0
 
     private func list<T>(_ sections: [(title: String, rows: [T])], left: @escaping (T) -> String, right: @escaping (T) -> String,
                          keyStyle: Bool) -> some View {
@@ -5745,7 +5749,7 @@ struct ShortcutHelpView: View {
 
 /// The "?" button that opens the shortcut list in a popover.
 struct ShortcutHelpButton: View {
-    @State private var showing = false
+    @ViewState private var showing = false
 
     var body: some View {
         Button { showing.toggle() } label: {
@@ -6156,24 +6160,24 @@ struct WindowConfigurator: NSViewRepresentable {
 struct PhotoViewerView: View {
     let photos: [AttachmentInfo]
     let keyData: Data
-    @State var index: Int
+    @ViewState var index: Int
     var onEscape: () -> Void
     var onToggleFullScreen: () -> Void
     var onTitle: (String) -> Void
 
-    @State private var image: NSImage?
-    @State private var failed = false
-    @State private var loadTask: Task<Void, Never>?
-    @State private var prefetchTask: Task<Void, Never>?
-    @State private var ready: [UUID: NSImage] = [:]     // the current photo and its neighbours, kept in memory only
-    @State private var zoom: CGFloat = 1
-    @State private var baseZoom: CGFloat = 1
-    @State private var offset: CGSize = .zero
-    @State private var baseOffset: CGSize = .zero
-    @State private var turns = 0                        // quarter turns, for looking only (the file is not changed)
-    @State private var showInfo = false
-    @State private var showFilm = true
-    @State private var slideshow = false
+    @ViewState private var image: NSImage?
+    @ViewState private var failed = false
+    @ViewState private var loadTask: Task<Void, Never>?
+    @ViewState private var prefetchTask: Task<Void, Never>?
+    @ViewState private var ready: [UUID: NSImage] = [:]     // the current photo and its neighbours, kept in memory only
+    @ViewState private var zoom: CGFloat = 1
+    @ViewState private var baseZoom: CGFloat = 1
+    @ViewState private var offset: CGSize = .zero
+    @ViewState private var baseOffset: CGSize = .zero
+    @ViewState private var turns = 0                        // quarter turns, for looking only (the file is not changed)
+    @ViewState private var showInfo = false
+    @ViewState private var showFilm = true
+    @ViewState private var slideshow = false
     private let slideTimer = Timer.publish(every: 4, on: .main, in: .common).autoconnect()
 
     /// Decrypts and decodes one photo off the main thread.
@@ -6405,8 +6409,8 @@ struct PhotoCompareView: View {
     let first: AttachmentInfo
     let second: AttachmentInfo
     let keyData: Data
-    @State private var imageA: NSImage?
-    @State private var imageB: NSImage?
+    @ViewState private var imageA: NSImage?
+    @ViewState private var imageB: NSImage?
 
     @MainActor
     private func decode(_ info: AttachmentInfo) async -> NSImage? {
@@ -6647,7 +6651,7 @@ struct KeyboardTarget: Identifiable {
 /// with the mouse and never goes through the physical keyboard (which is what a key logger watches).
 struct OnScreenKeyboardButton: View {
     let targets: [KeyboardTarget]
-    @State private var open = false
+    @ViewState private var open = false
 
     var body: some View {
         Button { open.toggle() } label: {
@@ -6664,11 +6668,11 @@ struct OnScreenKeyboardButton: View {
 struct OnScreenKeyboard: View {
     let targets: [KeyboardTarget]
     let onDone: () -> Void
-    @State private var selected = 0
-    @State private var upper = false
-    @State private var symbols = false
-    @State private var shuffleEveryKey = false
-    @State private var grid: [[String]] = []
+    @ViewState private var selected = 0
+    @ViewState private var upper = false
+    @ViewState private var symbols = false
+    @ViewState private var shuffleEveryKey = false
+    @ViewState private var grid: [[String]] = []
 
     private static let letterRows = ["1234567890", "qwertyuiop", "asdfghjkl", "zxcvbnm"]
     private static let symbolRows = ["!@#$%^&*()", "-_=+[]{}\\|", ";:'\",.<>/?", "`~ \u{00A3}\u{20AC}\u{00A7}\u{00B0}"]
@@ -6962,8 +6966,8 @@ struct HistorySheet: View {
     var onCopy: (TextSnapshot) -> Void
     var onClose: () -> Void
 
-    @State private var selected: UUID?
-    @State private var confirmRestore = false
+    @ViewState private var selected: UUID?
+    @ViewState private var confirmRestore = false
 
     private var current: TextSnapshot? { snapshots.first { $0.id == selected } }
 
@@ -7030,8 +7034,8 @@ struct TrashSheet: View {
     var onDeleteForever: ([UUID]) -> Void
     var onClose: () -> Void
 
-    @State private var selection = Set<UUID>()
-    @State private var confirmDelete = false
+    @ViewState private var selection = Set<UUID>()
+    @ViewState private var confirmDelete = false
 
     private func daysLeft(_ item: TrashedAttachment) -> Int {
         let expires = item.deletedAt.addingTimeInterval(TimeInterval(VaultContent.trashDays) * 86_400)
@@ -7099,11 +7103,11 @@ struct TOTPSheet: View {
     var onCopy: (String) -> Void
     var onClose: () -> Void
 
-    @State private var name = ""
-    @State private var secret = ""
-    @State private var error: String?
-    @State private var copiedID: UUID?
-    @State private var deleteTarget: TOTPEntry?
+    @ViewState private var name = ""
+    @ViewState private var secret = ""
+    @ViewState private var error: String?
+    @ViewState private var copiedID: UUID?
+    @ViewState private var deleteTarget: TOTPEntry?
 
     private func spaced(_ code: String) -> String {
         guard code.count >= 6 else { return code }
@@ -7273,7 +7277,7 @@ extension String {
 struct PhotosAppPicker: ViewModifier {
     @Binding var isPresented: Bool
     let onPicked: ([URL], @escaping () -> Void) -> Void
-    @State private var items: [PhotosPickerItem] = []
+    @ViewState private var items: [PhotosPickerItem] = []
 
     func body(content: Content) -> some View {
         content
@@ -7780,17 +7784,17 @@ struct PortraitAdjustSheet: View {
     let image: NSImage
     let onUse: (Double, Double, Double) -> Void
     let onCancel: () -> Void
-    @State private var zoom: Double
-    @State private var dx: Double
-    @State private var dy: Double
-    @State private var startX: Double?
-    @State private var startY: Double?
-    @State private var startZoom: Double?
+    @ViewState private var zoom: Double
+    @ViewState private var dx: Double
+    @ViewState private var dy: Double
+    @ViewState private var startX: Double?
+    @ViewState private var startY: Double?
+    @ViewState private var startZoom: Double?
     private let side: CGFloat = 300
 
     init(image: NSImage, zoom: Double, dx: Double, dy: Double, onUse: @escaping (Double, Double, Double) -> Void, onCancel: @escaping () -> Void) {
         self.image = image; self.onUse = onUse; self.onCancel = onCancel
-        _zoom = State(initialValue: zoom); _dx = State(initialValue: dx); _dy = State(initialValue: dy)
+        _zoom = ViewState(initialValue: zoom); _dx = ViewState(initialValue: dx); _dy = ViewState(initialValue: dy)
     }
 
     private func settle() {
@@ -7915,7 +7919,7 @@ struct JournalSheet: View {
         var component: Calendar.Component { self == .week ? .weekOfYear : (self == .month ? .month : .year) }
     }
 
-    @State var entries: [JournalEntry]
+    @ViewState var entries: [JournalEntry]
     let albums: [PhotoAlbum]
     let attachmentRefs: [JournalAttachmentRef]
     let wallet: [WalletItem]
@@ -7934,42 +7938,42 @@ struct JournalSheet: View {
     let onClose: () -> Void
 
     @AppStorage("journalNudge") private var nudge = false
-    @State private var tab = Tab.write
-    @State private var month = Date()
-    @State private var selectedDay = Calendar.current.startOfDay(for: Date())
-    @State private var draft = JournalEntry()
-    @State private var revealed: Set<UUID> = []
-    @State private var preview = false
-    @State private var yearView = false
-    @State private var pickingPhotos = false
-    @State private var pickingFromPhotosApp = false
-    @State private var pickingAttachments = false
-    @State private var tagText = ""
-    @State private var portraitData: Data?
-    @State private var portraitTargeted = false
-    @State private var portraitSourceData: Data?
-    @State private var portraitCropValues: [Double]?
-    @State private var portraitImage: NSImage?
-    @State private var adjusting = false
-    @State private var adjustImage: NSImage?
-    @State private var adjustSourceData: Data?
-    @State private var adjustStart: [Double] = [1, 0, 0]
+    @ViewState private var tab = Tab.write
+    @ViewState private var month = Date()
+    @ViewState private var selectedDay = Calendar.current.startOfDay(for: Date())
+    @ViewState private var draft = JournalEntry()
+    @ViewState private var revealed: Set<UUID> = []
+    @ViewState private var preview = false
+    @ViewState private var yearView = false
+    @ViewState private var pickingPhotos = false
+    @ViewState private var pickingFromPhotosApp = false
+    @ViewState private var pickingAttachments = false
+    @ViewState private var tagText = ""
+    @ViewState private var portraitData: Data?
+    @ViewState private var portraitTargeted = false
+    @ViewState private var portraitSourceData: Data?
+    @ViewState private var portraitCropValues: [Double]?
+    @ViewState private var portraitImage: NSImage?
+    @ViewState private var adjusting = false
+    @ViewState private var adjustImage: NSImage?
+    @ViewState private var adjustSourceData: Data?
+    @ViewState private var adjustStart: [Double] = [1, 0, 0]
     // Browse
-    @State private var query = ""
-    @State private var moodFilter = 0           // 0 any, 1 low, 2 neutral, 3 high
-    @State private var tagFilter = ""
-    @State private var placeFilter = ""
-    @State private var onlyPhotos = false
+    @ViewState private var query = ""
+    @ViewState private var moodFilter = 0           // 0 any, 1 low, 2 neutral, 3 high
+    @ViewState private var tagFilter = ""
+    @ViewState private var placeFilter = ""
+    @ViewState private var onlyPhotos = false
     // Insights
-    @State private var weekly = false
-    @State private var activitySpan = 1
-    @State private var metric = 0               // 0 mood, 1 sleep, 2 energy
+    @ViewState private var weekly = false
+    @ViewState private var activitySpan = 1
+    @ViewState private var metric = 0               // 0 mood, 1 sleep, 2 energy
     // Review
-    @State private var span = Span.month
-    @State private var anchor = Date()
-    @State private var includePhotos = false
-    @State private var message: String?
-    @State private var copyNote: String?
+    @ViewState private var span = Span.month
+    @ViewState private var anchor = Date()
+    @ViewState private var includePhotos = false
+    @ViewState private var message: String?
+    @ViewState private var copyNote: String?
 
     private var cal: Calendar { Calendar.current }
 
@@ -9448,21 +9452,21 @@ struct NotesSheet: View {
     let onExported: (String) -> Void
     let onClose: () -> Void
 
-    @State private var notes: [NoteItem] = []
-    @State private var saved: [NoteItem] = []
-    @State private var selection: UUID?
-    @State private var query = ""
-    @State private var loaded = false
-    @State private var confirmDelete = false
-    @State private var message: String?
+    @ViewState private var notes: [NoteItem] = []
+    @ViewState private var saved: [NoteItem] = []
+    @ViewState private var selection: UUID?
+    @ViewState private var query = ""
+    @ViewState private var loaded = false
+    @ViewState private var confirmDelete = false
+    @ViewState private var message: String?
     @AppStorage("notesMonospaced") private var mono = false
     @AppStorage("notesFontSize") private var fontSize = 14
     @AppStorage("notesAutosave") private var autosave = true
-    @State private var activeTags = Set<String>()        // lowercased tags the list is filtered by
-    @State private var tagDraft = ""
-    @State private var renamingTag: String?
-    @State private var renameDraft = ""
-    @State private var removingTag: String?
+    @ViewState private var activeTags = Set<String>()        // lowercased tags the list is filtered by
+    @ViewState private var tagDraft = ""
+    @ViewState private var renamingTag: String?
+    @ViewState private var renameDraft = ""
+    @ViewState private var removingTag: String?
 
     private var dirty: Bool { notes != saved }
 
@@ -10055,8 +10059,8 @@ struct VoiceMemoSheet: View {
 
     @StateObject private var recorder = VoiceRecorder()
     @AppStorage("voiceTranscribe") private var transcribe = false
-    @State private var name = "Voice memo " + VoiceMemoSheet.stamp()
-    @State private var working = false
+    @ViewState private var name = "Voice memo " + VoiceMemoSheet.stamp()
+    @ViewState private var working = false
 
     static func stamp() -> String {
         let f = DateFormatter()
@@ -10486,15 +10490,15 @@ struct BackupSheet: View {
     let onBackedUp: (String) -> Void
     let onClose: () -> Void
 
-    @State private var folder = BackupManager.folderPath
-    @State private var days = BackupManager.everyDays
-    @State private var versions: [URL] = BackupManager.versions()
-    @State private var message: String?
-    @State private var busy = false
-    @State private var restoreTarget: URL?
-    @State private var autoSettings = BackupManager.includesSettings
-    @State private var includeSettings = true
-    @State private var fullRestoreTarget: URL?
+    @ViewState private var folder = BackupManager.folderPath
+    @ViewState private var days = BackupManager.everyDays
+    @ViewState private var versions: [URL] = BackupManager.versions()
+    @ViewState private var message: String?
+    @ViewState private var busy = false
+    @ViewState private var restoreTarget: URL?
+    @ViewState private var autoSettings = BackupManager.includesSettings
+    @ViewState private var includeSettings = true
+    @ViewState private var fullRestoreTarget: URL?
 
     private var lastText: String {
         BackupManager.lastDate?.formatted(date: .abbreviated, time: .shortened) ?? "never"
@@ -10809,10 +10813,10 @@ struct RecoveryKitSheet: View {
     let onPrinted: (String) -> Void
     let onClose: () -> Void
 
-    @State private var includeSecrets = true
-    @State private var testPassword = ""
-    @State private var testSecond = ""
-    @State private var testResult: String?
+    @ViewState private var includeSecrets = true
+    @ViewState private var testPassword = ""
+    @ViewState private var testSecond = ""
+    @ViewState private var testResult: String?
 
     private func hostingView() -> NSHostingView<RecoveryKitPage> {
         let view = NSHostingView(rootView: RecoveryKitPage(vaultName: vaultName, location: location, password: password,
@@ -10971,13 +10975,13 @@ struct SecureShareSheet: View {
     let onCreated: (Int) -> Void
     let onClose: () -> Void
 
-    @State private var pickedEntries: Set<String> = []
-    @State private var pickedWallet: Set<UUID> = []
-    @State private var note = ""
-    @State private var expires = true
-    @State private var expiryDate = Date().addingTimeInterval(7 * 86400)
-    @State private var password = SecureShareSheet.newPassword()
-    @State private var message: String?
+    @ViewState private var pickedEntries: Set<String> = []
+    @ViewState private var pickedWallet: Set<UUID> = []
+    @ViewState private var note = ""
+    @ViewState private var expires = true
+    @ViewState private var expiryDate = Date().addingTimeInterval(7 * 86400)
+    @ViewState private var password = SecureShareSheet.newPassword()
+    @ViewState private var message: String?
 
     static func newPassword() -> String {
         var o = PasswordGenerator.Options()
@@ -11062,8 +11066,8 @@ struct OpenShareSheet: View {
     let onOpened: (SharePackage) -> Void
     let onClose: () -> Void
 
-    @State private var password = ""
-    @State private var errorText: String?
+    @ViewState private var password = ""
+    @ViewState private var errorText: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -11099,7 +11103,7 @@ struct SharedBundleView: View {
     let onCopy: (String) -> Void
     let onClose: () -> Void
 
-    @State private var shown: Set<UUID> = []
+    @ViewState private var shown: Set<UUID> = []
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -11474,7 +11478,7 @@ struct GlobalSearchSheet: View {
     let onOpen: (SearchHit.Target) -> Void
     let onClose: () -> Void
 
-    @State private var query = ""
+    @ViewState private var query = ""
     @FocusState private var focused: Bool
 
     var body: some View {
@@ -11783,9 +11787,9 @@ struct BookmarksSheet: View {
     var onOpen: (URL) -> Void
     var onClose: () -> Void
 
-    @State private var working: [BookmarkItem] = []
-    @State private var search = ""
-    @State private var showSaved = false
+    @ViewState private var working: [BookmarkItem] = []
+    @ViewState private var search = ""
+    @ViewState private var showSaved = false
 
     /// Dropdown label: the name plus the first 20 characters of the address.
     private func menuLabel(_ b: BookmarkItem) -> String {
@@ -11951,7 +11955,7 @@ private struct BookmarkRow: View {
 
 /// Vehicles: details, rego and insurance, service history, photos and documents. Kept inside the vault.
 struct VehiclesSheet: View {
-    @State var items: [VehicleItem]
+    @ViewState var items: [VehicleItem]
     let files: [VehicleFileRef]
     let storeNames: [String]
     let startStore: Int
@@ -11960,15 +11964,15 @@ struct VehiclesSheet: View {
     let onOpen: (AttachmentInfo) -> Void
     let onClose: () -> Void
 
-    @State private var selection: UUID?
-    @State private var saved: [VehicleItem] = []
-    @State private var loaded = false
-    @State private var confirmDelete = false
-    @State private var fileStore = 0
-    @State private var adding = false
+    @ViewState private var selection: UUID?
+    @ViewState private var saved: [VehicleItem] = []
+    @ViewState private var loaded = false
+    @ViewState private var confirmDelete = false
+    @ViewState private var fileStore = 0
+    @ViewState private var adding = false
     /// The photo being moved and zoomed. The window opens with this already in hand, so it is never empty.
-    @State private var photoEdit: PhotoEdit?
-    @State private var loadingPhoto = false
+    @ViewState private var photoEdit: PhotoEdit?
+    @ViewState private var loadingPhoto = false
 
     struct PhotoEdit: Identifiable {
         let id = UUID()
@@ -12361,18 +12365,18 @@ struct VehiclesSheet: View {
 }
 
 struct ContactsSheet: View {
-    @State var items: [ContactItem]
+    @ViewState var items: [ContactItem]
     let onSave: ([ContactItem]) -> Void
     let onClose: () -> Void
 
-    @State private var selection: UUID?
-    @State private var saved: [ContactItem] = []
-    @State private var loaded = false
-    @State private var search = ""
-    @State private var groupFilter = "All"
-    @State private var confirmDelete = false
-    @State private var confirmExport = false
-    @State private var exportNote: String?
+    @ViewState private var selection: UUID?
+    @ViewState private var saved: [ContactItem] = []
+    @ViewState private var loaded = false
+    @ViewState private var search = ""
+    @ViewState private var groupFilter = "All"
+    @ViewState private var confirmDelete = false
+    @ViewState private var confirmExport = false
+    @ViewState private var exportNote: String?
 
     private var dirty: Bool { items != saved }
 
@@ -12607,25 +12611,25 @@ struct WalletSheet: View {
         case reminders
     }
 
-    @State var items: [WalletItem]
-    @State var reminders: [ReminderItem]
+    @ViewState var items: [WalletItem]
+    @ViewState var reminders: [ReminderItem]
     let keyData: Data
     let importImages: ([URL], @escaping ([AttachmentInfo], String?) -> Void) -> Void
     let onOpenImage: (AttachmentInfo, [AttachmentInfo]) -> Void
     let onSave: ([WalletItem], [ReminderItem], [UUID]) -> Void
     let onClose: () -> Void
 
-    @State private var selection: Pick?
-    @State private var savedItems: [WalletItem] = []
-    @State private var savedReminders: [ReminderItem] = []
-    @State private var removedImages: [UUID] = []
-    @State private var loaded = false
-    @State private var message: String?
-    @State private var reveal = false
-    @State private var importing = false
-    @State private var pickingFromPhotosApp = false
-    @State private var newReminderTitle = ""
-    @State private var newReminderDate = Date().addingTimeInterval(7 * 86400)
+    @ViewState private var selection: Pick?
+    @ViewState private var savedItems: [WalletItem] = []
+    @ViewState private var savedReminders: [ReminderItem] = []
+    @ViewState private var removedImages: [UUID] = []
+    @ViewState private var loaded = false
+    @ViewState private var message: String?
+    @ViewState private var reveal = false
+    @ViewState private var importing = false
+    @ViewState private var pickingFromPhotosApp = false
+    @ViewState private var newReminderTitle = ""
+    @ViewState private var newReminderDate = Date().addingTimeInterval(7 * 86400)
 
     private var dirty: Bool { items != savedItems || reminders != savedReminders }
 
@@ -12963,7 +12967,7 @@ struct WalletCGBox: @unchecked Sendable { let image: CGImage }
 struct WalletImageView: View {
     let photo: AttachmentInfo
     let keyData: Data
-    @State private var image: NSImage?
+    @ViewState private var image: NSImage?
 
     var body: some View {
         ZStack {
@@ -13102,13 +13106,13 @@ struct SettingsSheet: View {
     var onSetReadOnly: (Bool, @escaping (String?) -> Void) -> Void = { _, done in done(nil) }
     var cipherLabel: String = "AES-256-GCM"
     var onClose: () -> Void
-    @State private var readOnlyMessage: String?
+    @ViewState private var readOnlyMessage: String?
 
-    @State private var decoyPassword = ""
-    @State private var decoyConfirm = ""
-    @State private var decoyMessage: String?
-    @State private var decoyBusy = false
-    @State private var showDecoyForm = false
+    @ViewState private var decoyPassword = ""
+    @ViewState private var decoyConfirm = ""
+    @ViewState private var decoyMessage: String?
+    @ViewState private var decoyBusy = false
+    @ViewState private var showDecoyForm = false
 
     @AppStorage(ClipboardGuard.clearDelayKey) private var clipboardClearSeconds = 30
     @AppStorage(CaptureProtection.key) private var hideFromCapture = true
@@ -13412,113 +13416,113 @@ struct ContentView: View {
 
     enum Mode { case setup, locked, unlocked, changePassword }
 
-    @State private var mode: Mode = Vault.exists ? .locked : .setup
-    @State private var password = ""
-    @State private var confirmPassword = ""
-    @State private var content = VaultContent.fresh(first: "")
-    @State private var isUnlocking = false          // the password step is running in the background
-    @State private var selectedTab = 0
-    @State private var draftText = ""
-    @State private var draftName = ""
-    @State private var sessionPassword = ""   // kept in memory only while unlocked
-    @State private var isEditing = false
+    @ViewState private var mode: Mode = Vault.exists ? .locked : .setup
+    @ViewState private var password = ""
+    @ViewState private var confirmPassword = ""
+    @ViewState private var content = VaultContent.fresh(first: "")
+    @ViewState private var isUnlocking = false          // the password step is running in the background
+    @ViewState private var selectedTab = 0
+    @ViewState private var draftText = ""
+    @ViewState private var draftName = ""
+    @ViewState private var sessionPassword = ""   // kept in memory only while unlocked
+    @ViewState private var isEditing = false
     // "Edit all stores" mode: all stores are open for editing at once (isEditing is also true then).
-    @State private var isEditingAll = false
-    @State private var draftEntries: [LoginDetails] = []   // the open store's entries while it is being edited
-    @State private var draftTexts: [String] = []           // one draft per store, only while editing all
-    @State private var draftNames: [String] = []
-    @State private var showDiscardAllConfirm = false
-    @State private var lockingAfterSave = false
-    @State private var wasLocked = true            // so "unlocking opens chosen vaults" runs once per unlock
-    @State private var errorMessage: String? = (Vault.isCustomLocation && !Vault.exists)
+    @ViewState private var isEditingAll = false
+    @ViewState private var draftEntries: [LoginDetails] = []   // the open store's entries while it is being edited
+    @ViewState private var draftTexts: [String] = []           // one draft per store, only while editing all
+    @ViewState private var draftNames: [String] = []
+    @ViewState private var showDiscardAllConfirm = false
+    @ViewState private var lockingAfterSave = false
+    @ViewState private var wasLocked = true            // so "unlocking opens chosen vaults" runs once per unlock
+    @ViewState private var errorMessage: String? = (Vault.isCustomLocation && !Vault.exists)
         ? "No saved file was found at your chosen location (is the drive connected?). Reconnect it, choose an existing file, or set up a new one here."
         : nil
-    @State private var currentPasswordInput = ""
-    @State private var newPassword = ""
-    @State private var confirmNewPassword = ""
-    @State private var showEraseConfirm = false
-    @State private var storagePath = Vault.fileURL.path
-    @State private var showExtraProtection = false
-    @State private var showSetupText = false                // the eye on the create-vault screen
-    @State private var showUnlockText = false              // the eye on the unlock screen: show the typed passwords
-    @State private var isReadOnly = false                   // opened with read-only access (blank first password)
-    @State private var infoMessage: String?                 // neutral notices, e.g. "Locked automatically"
-    @State private var photoUndo: PhotoUndoSnapshot?        // the albums as they were before the last photo change
-    @State private var tracker = ActivityTracker()
+    @ViewState private var currentPasswordInput = ""
+    @ViewState private var newPassword = ""
+    @ViewState private var confirmNewPassword = ""
+    @ViewState private var showEraseConfirm = false
+    @ViewState private var storagePath = Vault.fileURL.path
+    @ViewState private var showExtraProtection = false
+    @ViewState private var showSetupText = false                // the eye on the create-vault screen
+    @ViewState private var showUnlockText = false              // the eye on the unlock screen: show the typed passwords
+    @ViewState private var isReadOnly = false                   // opened with read-only access (blank first password)
+    @ViewState private var infoMessage: String?                 // neutral notices, e.g. "Locked automatically"
+    @ViewState private var photoUndo: PhotoUndoSnapshot?        // the albums as they were before the last photo change
+    @ViewState private var tracker = ActivityTracker()
     // Second-password support
-    @State private var useTwoPasswords = false             // the checkbox on the setup / change screens
-    @State private var secondPassword = ""
-    @State private var confirmSecondPassword = ""
-    @State private var sessionSecond: String?              // kept in memory only while unlocked
-    @State private var currentSecondInput = ""
-    @State private var newSecondPassword = ""
-    @State private var confirmNewSecondPassword = ""
+    @ViewState private var useTwoPasswords = false             // the checkbox on the setup / change screens
+    @ViewState private var secondPassword = ""
+    @ViewState private var confirmSecondPassword = ""
+    @ViewState private var sessionSecond: String?              // kept in memory only while unlocked
+    @ViewState private var currentSecondInput = ""
+    @ViewState private var newSecondPassword = ""
+    @ViewState private var confirmNewSecondPassword = ""
     // Search and attachments
-    @State private var searchText = ""
-    @State private var searchCaseSensitive = false         // search options (see the menu in the search box)
-    @State private var searchWholeWord = false
-    @State private var searchThisStoreOnly = false
-    @State private var currentMatch = 0                    // which match in the current store is the current one
-    @State private var revealToken = 0                     // bumped to make the store view scroll to it
-    @State private var attachmentSearchText: [UUID: String] = [:]
-    @State private var isIndexingAttachments = false
+    @ViewState private var searchText = ""
+    @ViewState private var searchCaseSensitive = false         // search options (see the menu in the search box)
+    @ViewState private var searchWholeWord = false
+    @ViewState private var searchThisStoreOnly = false
+    @ViewState private var currentMatch = 0                    // which match in the current store is the current one
+    @ViewState private var revealToken = 0                     // bumped to make the store view scroll to it
+    @ViewState private var attachmentSearchText: [UUID: String] = [:]
+    @ViewState private var isIndexingAttachments = false
     @FocusState private var searchFocused: Bool
-    @State private var selectedAttachmentIDs: Set<UUID> = []     // attachments selected in the current store
-    @State private var busyMessage = "Saving…"
-    @State private var showReencryptConfirm = false
-    @State private var rotateKeys = false                  // "also re-encrypt attachments" on the change-password screen
-    @State private var showRemoveConfirm = false
-    @State private var clipHistory: [ClipEntry] = []       // last copies made with Copy / ⌥C; never written to disk
-    @State private var pinsDirty = false                   // pinned items changed and are not yet saved to the vault
-    @State private var pinSaveTask: Task<Void, Never>?
-    @State private var showClipPanel = false               // the clipboard panel at the top right
-    @State private var dropTarget: Int?                    // the store button a drag is currently hovering over
-    @State private var showRename = false
-    @State private var renameIndex = 0
-    @State private var renameDraft = ""
-    @State private var lastSavedAt: Date?                  // set when "Save" keeps the editor open
-    @State private var showClearConfirm = false
-    @State private var showDuplicateConfirm = false
-    @State private var duplicateTarget: Int?               // the store a duplicate is waiting to be written into
-    @State private var isSaving = false
-    @State private var queuedNotes: [NoteItem]?             // the newest notes, waiting for a save in progress to finish
-    @State private var exportSheet: ExportSheet?            // encrypted-export password prompt / viewer
-    @State private var showPasswords = false                // the Passwords page is open instead of a store
-    @State private var passwordsEditing = false
-    @State private var passwordsDraft = ""
-    @State private var showRenamePage = false
-    @State private var pageNameDraft = ""
-    @State private var thumbs = ThumbnailCache()
+    @ViewState private var selectedAttachmentIDs: Set<UUID> = []     // attachments selected in the current store
+    @ViewState private var busyMessage = "Saving…"
+    @ViewState private var showReencryptConfirm = false
+    @ViewState private var rotateKeys = false                  // "also re-encrypt attachments" on the change-password screen
+    @ViewState private var showRemoveConfirm = false
+    @ViewState private var clipHistory: [ClipEntry] = []       // last copies made with Copy / ⌥C; never written to disk
+    @ViewState private var pinsDirty = false                   // pinned items changed and are not yet saved to the vault
+    @ViewState private var pinSaveTask: Task<Void, Never>?
+    @ViewState private var showClipPanel = false               // the clipboard panel at the top right
+    @ViewState private var dropTarget: Int?                    // the store button a drag is currently hovering over
+    @ViewState private var showRename = false
+    @ViewState private var renameIndex = 0
+    @ViewState private var renameDraft = ""
+    @ViewState private var lastSavedAt: Date?                  // set when "Save" keeps the editor open
+    @ViewState private var showClearConfirm = false
+    @ViewState private var showDuplicateConfirm = false
+    @ViewState private var duplicateTarget: Int?               // the store a duplicate is waiting to be written into
+    @ViewState private var isSaving = false
+    @ViewState private var queuedNotes: [NoteItem]?             // the newest notes, waiting for a save in progress to finish
+    @ViewState private var exportSheet: ExportSheet?            // encrypted-export password prompt / viewer
+    @ViewState private var showPasswords = false                // the Passwords page is open instead of a store
+    @ViewState private var passwordsEditing = false
+    @ViewState private var passwordsDraft = ""
+    @ViewState private var showRenamePage = false
+    @ViewState private var pageNameDraft = ""
+    @ViewState private var thumbs = ThumbnailCache()
     // Tools, conflicts and security extras
-    @State private var toolSheet: ToolSheet?
-    @State private var pendingConflict: PendingSave?        // a save held back because the file changed on disk
-    @State private var unlockWarning: String?               // "N failed attempts since the last unlock"
-    @State private var biometricEnabled = false
-    @State private var useKeyfile = false                   // the "require a keyfile" checkbox (setup / change password)
-    @State private var pendingKeyfileHash: Data?
-    @State private var pendingKeyfileName = ""
-    @State private var vaultCipher: VaultCipherKind = .aesGCM   // cipher chosen on the first-launch screen
-    @State private var lockedKeyfileHash: Data?             // keyfile chosen on the lock screen
-    @State private var lockedKeyfileName = ""
-    @State private var isCovered = false                    // Mizzle is in the background: hide the window contents
-    @State private var showFindReplace = false
-    @State private var findText = ""
-    @State private var replaceText = ""
-    @State private var findCaseSensitive = false
-    @State private var findRegex = false
-    @State private var searchRegex = false
-    @State private var showRemoveStoreConfirm = false
+    @ViewState private var toolSheet: ToolSheet?
+    @ViewState private var pendingConflict: PendingSave?        // a save held back because the file changed on disk
+    @ViewState private var unlockWarning: String?               // "N failed attempts since the last unlock"
+    @ViewState private var biometricEnabled = false
+    @ViewState private var useKeyfile = false                   // the "require a keyfile" checkbox (setup / change password)
+    @ViewState private var pendingKeyfileHash: Data?
+    @ViewState private var pendingKeyfileName = ""
+    @ViewState private var vaultCipher: VaultCipherKind = .aesGCM   // cipher chosen on the first-launch screen
+    @ViewState private var lockedKeyfileHash: Data?             // keyfile chosen on the lock screen
+    @ViewState private var lockedKeyfileName = ""
+    @ViewState private var isCovered = false                    // Mizzle is in the background: hide the window contents
+    @ViewState private var showFindReplace = false
+    @ViewState private var findText = ""
+    @ViewState private var replaceText = ""
+    @ViewState private var findCaseSensitive = false
+    @ViewState private var findRegex = false
+    @ViewState private var searchRegex = false
+    @ViewState private var showRemoveStoreConfirm = false
     @AppStorage("storeSidebarWidth") private var storeSidebarWidth = 170.0
     @AppStorage("entrySidebarWidth") private var entrySidebarWidth = 150.0
-    @State private var entryDropTarget: Int? = nil
-    @State private var showFavourites = false
-    @State private var selectedEntry = -1      // -1 = the store's Summary; 0... = an entry
-    @State private var showRemoveEntryConfirm = false
-    @State private var showRenameEntry = false
-    @State private var entryRenameDraft = ""
-    @State private var pendingCSV: CSVImport.Result?
-    @State private var pendingCSVName = ""
-    @State private var indexedIDs: Set<UUID> = []           // attachments whose text has been read this session
+    @ViewState private var entryDropTarget: Int? = nil
+    @ViewState private var showFavourites = false
+    @ViewState private var selectedEntry = -1      // -1 = the store's Summary; 0... = an entry
+    @ViewState private var showRemoveEntryConfirm = false
+    @ViewState private var showRenameEntry = false
+    @ViewState private var entryRenameDraft = ""
+    @ViewState private var pendingCSV: CSVImport.Result?
+    @ViewState private var pendingCSVName = ""
+    @ViewState private var indexedIDs: Set<UUID> = []           // attachments whose text has been read this session
     @AppStorage("textFontSize") private var textFontSize = 13.0
     @AppStorage("wrapLines") private var wrapLines = true
     @AppStorage("coverWhenInactive") private var coverWhenInactive = true
@@ -21345,22 +21349,22 @@ struct PasswordField: View {
 struct CreateVaultView: View {
     let onDone: () -> Void
 
-    @State private var name = Pref.defaultNameValue
-    @State private var folder = Pref.defaultFolderValue
-    @State private var size = UserDefaults.standard.object(forKey: Pref.defaultSizeGB) as? Int ?? 100
-    @State private var password = ""
-    @State private var confirm = ""
-    @State private var reveal = false
-    @State private var openWhenMade = Pref.openWhenMadeValue
-    @State private var keepInMizzle = true
+    @ViewState private var name = Pref.defaultNameValue
+    @ViewState private var folder = Pref.defaultFolderValue
+    @ViewState private var size = UserDefaults.standard.object(forKey: Pref.defaultSizeGB) as? Int ?? 100
+    @ViewState private var password = ""
+    @ViewState private var confirm = ""
+    @ViewState private var reveal = false
+    @ViewState private var openWhenMade = Pref.openWhenMadeValue
+    @ViewState private var keepInMizzle = true
     @ObservedObject private var mizzle = MizzleStatus.shared         // redraw when Mizzle locks or unlocks
-    @State private var working = false
-    @State private var error: String?
-    @State private var image = VaultFormat.saved.image
-    @State private var fileSystem = VaultFormat.saved.fileSystem
-    @State private var encryption = VaultFormat.saved.encryption
-    @State private var bandMB = VaultFormat.saved.bandMB
-    @State private var layout = VaultFormat.saved.layout
+    @ViewState private var working = false
+    @ViewState private var error: String?
+    @ViewState private var image = VaultFormat.saved.image
+    @ViewState private var fileSystem = VaultFormat.saved.fileSystem
+    @ViewState private var encryption = VaultFormat.saved.encryption
+    @ViewState private var bandMB = VaultFormat.saved.bandMB
+    @ViewState private var layout = VaultFormat.saved.layout
 
     static let sizes = [1, 5, 10, 20, 50, 100, 250, 500, 1000]
 
@@ -21507,10 +21511,10 @@ struct PasswordPromptView: View {
     let onDone: () -> Void
     var initialPassword: String? = nil      // filled in from Mizzle, when the vault's password is kept there
 
-    @State private var password = ""
-    @State private var reveal = false
-    @State private var working = false
-    @State private var error: String?
+    @ViewState private var password = ""
+    @ViewState private var reveal = false
+    @ViewState private var working = false
+    @ViewState private var error: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -21557,14 +21561,14 @@ struct OpenVaultView: View {
     let note: String?
     let onDone: () -> Void
 
-    @State private var password = ""
-    @State private var reveal = false
-    @State private var readOnly = false
-    @State private var useTouchID = false
-    @State private var keepInMizzle = true
+    @ViewState private var password = ""
+    @ViewState private var reveal = false
+    @ViewState private var readOnly = false
+    @ViewState private var useTouchID = false
+    @ViewState private var keepInMizzle = true
     @ObservedObject private var mizzle = MizzleStatus.shared         // redraw when Mizzle locks or unlocks
-    @State private var working = false
-    @State private var error: String?
+    @ViewState private var working = false
+    @ViewState private var error: String?
 
     private var touchIDOffered: Bool { Pref.touchIDValue && TouchIDStore.available }
     private var mizzleOffered: Bool { MizzleLink.canSave() }
@@ -21645,11 +21649,11 @@ struct RenameView: View {
     let vault: VaultRef
     let onDone: () -> Void
 
-    @State private var name = ""
-    @State private var password = ""
-    @State private var reveal = false
-    @State private var working = false
-    @State private var error: String?
+    @ViewState private var name = ""
+    @ViewState private var password = ""
+    @ViewState private var reveal = false
+    @ViewState private var working = false
+    @ViewState private var error: String?
 
     private var cleanName: String {
         name.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -21711,11 +21715,11 @@ struct ResizeView: View {
     let vault: VaultRef
     let onDone: () -> Void
 
-    @State private var size = 50
-    @State private var password = ""
-    @State private var reveal = false
-    @State private var working = false
-    @State private var error: String?
+    @ViewState private var size = 50
+    @ViewState private var password = ""
+    @ViewState private var reveal = false
+    @ViewState private var working = false
+    @ViewState private var error: String?
 
     private var isFixed: Bool { vault.path.lowercased().hasSuffix(".dmg") }
 
@@ -21829,12 +21833,12 @@ struct BackupView: View {
     let folder: URL
     let onDone: () -> Void
 
-    @State private var progress = 0.0
-    @State private var finished = false
-    @State private var error: String?
-    @State private var destination: URL?
-    @State private var started = false
-    @State private var flag = CancelFlag()
+    @ViewState private var progress = 0.0
+    @ViewState private var finished = false
+    @ViewState private var error: String?
+    @ViewState private var destination: URL?
+    @ViewState private var started = false
+    @ViewState private var flag = CancelFlag()
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -21905,14 +21909,14 @@ struct ChangePasswordView: View {
     let vault: VaultRef
     let onDone: () -> Void
 
-    @State private var old = ""
-    @State private var new = ""
-    @State private var confirm = ""
-    @State private var reveal = false
-    @State private var working = false
-    @State private var error: String?
+    @ViewState private var old = ""
+    @ViewState private var new = ""
+    @ViewState private var confirm = ""
+    @ViewState private var reveal = false
+    @ViewState private var working = false
+    @ViewState private var error: String?
 
-    @State private var wasKeptInMizzle = false
+    @ViewState private var wasKeptInMizzle = false
 
     private var canChange: Bool {
         !working && !old.isEmpty && new.count >= Strength.minimumLength && new == confirm
@@ -22010,7 +22014,7 @@ struct SettingsView: View {
     @ObservedObject private var mizzle = MizzleStatus.shared        // redraw when Mizzle locks or unlocks
     @AppStorage(Pref.closeWithMizzle) private var closeWithMizzle = true
     @AppStorage(Pref.lockMizzleWithCloseAll) private var lockMizzleWithCloseAll = true
-    @State private var hotKeyProblem = CloseAllHotKey.shared.failed
+    @ViewState private var hotKeyProblem = CloseAllHotKey.shared.failed
 
     var body: some View {
         ScrollView {
