@@ -22,7 +22,7 @@ cd "$(dirname "$0")"
 SOURCE="Mizzle.swift"
 APP_NAME="Mizzle"
 BUNDLE_ID="com.example.Mizzle"
-VERSION="1.0"
+VERSION="1.1"
 MIN_MACOS="13.0"
 
 if [ ! -f "$SOURCE" ]; then
@@ -104,7 +104,7 @@ cat > "$APP_NAME.app/Contents/Info.plist" <<PLIST
     <key>CFBundleShortVersionString</key>
     <string>$VERSION</string>
     <key>CFBundleVersion</key>
-    <string>1</string>
+    <string>2</string>
 $ICON_PLIST
     <key>LSMinimumSystemVersion</key>
     <string>$MIN_MACOS</string>

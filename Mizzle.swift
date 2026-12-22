@@ -102,7 +102,7 @@
 // default 1 hour) and, optionally, when the Mac sleeps or the screen locks.
 //
 // Quick-lock shortcut: ⌃⌥⌘L locks the vault from any app, even when Mizzle is in the background. It works while
-// Mizzle is running, discards unsaved edits (like auto-lock) and can be switched off with the checkbox at the
+// Mizzle is running, saves unsaved edits first (like auto-lock) and can be switched off with the checkbox at the
 // bottom of the unlocked window. It needs no accessibility or input-monitoring permission.
 
 // More in this version:
@@ -126,7 +126,7 @@
 //     has a regular expression option.
 //   Passphrases: the generator can make word-based passphrases as well as random passwords.
 //   Pictures: text inside picture attachments is read on this Mac (OCR) so searches can find it.
-//   CSV import: Tools > Import passwords from CSV... turns a password manager export into text in the current store.
+//   CSV import: Tools > Import passwords from CSV... turns a password manager export into login entries in the current store.
 //   Integrity check: Tools > Check vault integrity... opens every attachment and reports missing or damaged ones.
 //   Text: ⌘+ and ⌘- change the text size; Settings has the size and line wrapping.
 //   Menu bar: an icon to bring up the window or lock at once. With it on, closing the window locks the vault and
@@ -583,7 +583,7 @@ struct PhotoGallerySheet: View {
                 content
             }
         }
-        .frame(minWidth: 900, minHeight: 620)
+        .frame(minWidth: 640, maxWidth: .infinity, minHeight: 480, maxHeight: .infinity)
         .sheet(item: $detailsFor) { p in
             PhotoDetailsSheet(photo: p,
                               onSave: { caption, tags in onSetDetails(p.id, caption, tags); detailsFor = nil },
@@ -625,7 +625,6 @@ struct PhotoGallerySheet: View {
             Spacer()
             Text("Encrypted with your vault. Previews are decrypted in memory only.")
                 .font(.caption).foregroundStyle(.secondary)
-            Button("Done", action: onClose).keyboardShortcut(.defaultAction)
         }
         .padding(10)
     }
@@ -1585,12 +1584,14 @@ enum VaultError: Error {
     case limitReached
     case changedOnDisk
     case readOnly
+    case backupTooLarge
 }
 
 extension VaultError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .keyDerivationFailed: return "The encryption key could not be created."
+        case .backupTooLarge: return "A file in the vault is too big for one encrypted backup (about 4 GB is the limit). Back that file up separately, from the attachments folder, and leave it out of the backup."
         case .badFile: return "The file is damaged or isn't a Mizzle file."
         case .secondPasswordRequired: return "A second password or keyfile is required."
         case .limitReached: return "The vault's attachment limit would be exceeded."
@@ -1913,6 +1914,7 @@ enum Vault {
                 if j.mood > 0 || j.sleep > 0 || j.energy > 0 { t += "\n" }
                 if j.sleepHours > 0 { t += "Hours slept: \(j.sleepHours)\n" }
                 if j.weightKg > 0 { t += "Weight: \(j.weightKg) kg\n" }
+                if !j.dailyNumbersLine.isEmpty { t += j.dailyNumbersLine + "\n" }
                 if !j.tags.isEmpty { t += "Tags: \(j.tags.joined(separator: ", "))\n" }
                 t += "\n\(j.text)\n\n\(rule)\n\n"
             }
@@ -2062,6 +2064,8 @@ enum Vault {
     /// that authenticates the magic and the frame's number, so frames can't be reordered, dropped or cut short.
     /// A frame holds one kind byte, then a 4-byte path length, the path, and the data.
     /// Kind 1 = manifest (JSON `EverythingInfo`), 2 = a file (path is relative to the backup folder), 0 = the end.
+    /// A file bigger than `exportPieceBytes` is written in pieces instead: kind 5 (with the path) starts it, kind 3
+    /// carries the middle pieces and kind 4 ends it. Versions before this change can't read kinds 3 to 5.
     static let everythingMagic = Data("MZX3".utf8)
 
     struct EverythingInfo: Codable {
@@ -2087,7 +2091,7 @@ enum Vault {
         plain.append(p)
         plain.append(data)
         let sealed = try AES.GCM.seal(plain, using: key, authenticating: frameAAD(index))
-        guard let combined = sealed.combined else { throw VaultError.badFile }
+        guard let combined = sealed.combined, combined.count <= Int(UInt32.max) else { throw VaultError.backupTooLarge }
         var len = UInt32(combined.count).bigEndian
         try handle.write(contentsOf: Data(bytes: &len, count: 4))
         try handle.write(contentsOf: combined)
@@ -2096,7 +2100,7 @@ enum Vault {
     private static func readFrame(_ handle: FileHandle, key: SymmetricKey, index: UInt64) throws -> (kind: UInt8, path: String, data: Data) {
         guard let head = try handle.read(upToCount: 4), head.count == 4 else { throw VaultError.badFile }
         let len = head.reduce(UInt32(0)) { ($0 << 8) | UInt32($1) }
-        guard len >= 29, len < 1_500_000_000,
+        guard len >= 29,
               let body = try handle.read(upToCount: Int(len)), body.count == Int(len) else { throw VaultError.badFile }
         let box = try AES.GCM.SealedBox(combined: body)
         let plain = try AES.GCM.open(box, using: key, authenticating: frameAAD(index))
@@ -2106,6 +2110,37 @@ enum Vault {
         let rest = plain.dropFirst(5)
         guard rest.count >= pl, let path = String(data: rest.prefix(pl), encoding: .utf8) else { throw VaultError.badFile }
         return (kind, path, Data(rest.dropFirst(pl)))
+    }
+
+    /// Bytes per piece of a big file in an encrypted export. Only one piece is in memory at a time, so a large
+    /// attachment or video never has to be held whole. Files up to this size are one frame, as before.
+    static let exportPieceBytes = 64 * 1_048_576
+
+    /// Writes one file into the export. Small files are one frame (kind 2). A bigger file is written as pieces:
+    /// kind 5 starts it (with its path), kinds 3 carry the middle pieces and kind 4 ends it.
+    private static func writeFile(_ url: URL, rel: String, to handle: FileHandle, key: SymmetricKey,
+                                  index: inout UInt64) throws {
+        let size = Int((try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0)
+        let source = try FileHandle(forReadingFrom: url)
+        defer { try? source.close() }
+        if size <= exportPieceBytes {
+            let data = try source.readToEnd() ?? Data()
+            try writeFrame(handle, key: key, index: index, kind: 2, path: rel, data: data)
+            index += 1
+            return
+        }
+        var sent = 0
+        var first = true
+        while true {
+            let piece = try source.read(upToCount: exportPieceBytes) ?? Data()
+            sent += piece.count
+            let last = piece.isEmpty || sent >= size
+            let kind: UInt8 = first && last ? 2 : (first ? 5 : (last ? 4 : 3))
+            try writeFrame(handle, key: key, index: index, kind: kind, path: first ? rel : "", data: piece)
+            index += 1
+            first = false
+            if last { break }
+        }
     }
 
     /// Packs everything a full backup holds (vault file, attachments, photos, and optionally settings
@@ -2146,10 +2181,7 @@ enum Vault {
             var index: UInt64 = 0
             try writeFrame(handle, key: key, index: index, kind: 1, path: "", data: try JSONEncoder().encode(info)); index += 1
             for f in files {
-                try autoreleasepool {
-                    try writeFrame(handle, key: key, index: index, kind: 2, path: f.rel, data: try Data(contentsOf: f.url))
-                }
-                index += 1
+                try writeFile(f.url, rel: f.rel, to: handle, key: key, index: &index)
             }
             try writeFrame(handle, key: key, index: index, kind: 0, path: "", data: Data())
             try handle.synchronize()
@@ -2186,16 +2218,54 @@ enum Vault {
         let key = try deriveKey(password: password, salt: [UInt8](head.dropFirst(4)))
         var index: UInt64 = 0
         let basePath = folder.standardizedFileURL.path
-        while true {
-            let frame = try readFrame(handle, key: key, index: index)
-            index += 1
-            if frame.kind == 0 { break }
-            if frame.kind == 1 { continue }
-            guard frame.kind == 2, !frame.path.isEmpty else { throw VaultError.badFile }
-            let target = folder.appendingPathComponent(frame.path).standardizedFileURL
+        // A big file being written in pieces (kinds 5, 3, 4): where its pieces go until the last one arrives.
+        var pending: (writer: FileHandle, part: URL, target: URL)? = nil
+        defer {
+            if let pending {
+                try? pending.writer.close()
+                try? fm.removeItem(at: pending.part)
+            }
+        }
+        func destination(_ path: String) throws -> URL {
+            guard !path.isEmpty else { throw VaultError.badFile }
+            let target = folder.appendingPathComponent(path).standardizedFileURL
             guard target.path.hasPrefix(basePath + "/") else { throw VaultError.badFile }
             try fm.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try frame.data.write(to: target, options: .atomic)
+            return target
+        }
+        loop: while true {
+            let frame = try readFrame(handle, key: key, index: index)
+            index += 1
+            switch frame.kind {
+            case 0:
+                guard pending == nil else { throw VaultError.badFile }
+                break loop
+            case 1:
+                continue
+            case 2:                                   // a whole file in one frame
+                guard pending == nil else { throw VaultError.badFile }
+                try frame.data.write(to: try destination(frame.path), options: .atomic)
+            case 5:                                   // the first piece of a big file
+                guard pending == nil else { throw VaultError.badFile }
+                let target = try destination(frame.path)
+                let part = target.appendingPathExtension("part")
+                try? fm.removeItem(at: part)
+                guard fm.createFile(atPath: part.path, contents: nil) else { throw VaultError.badFile }
+                let writer = try FileHandle(forWritingTo: part)
+                try writer.write(contentsOf: frame.data)
+                pending = (writer: writer, part: part, target: target)
+            case 3, 4:                                // a middle piece, or the last piece (4)
+                guard let current = pending else { throw VaultError.badFile }
+                try current.writer.write(contentsOf: frame.data)
+                if frame.kind == 4 {
+                    try? current.writer.close()
+                    try? fm.removeItem(at: current.target)
+                    try fm.moveItem(at: current.part, to: current.target)
+                    pending = nil
+                }
+            default:
+                throw VaultError.badFile
+            }
         }
     }
 
@@ -3342,6 +3412,7 @@ enum CSVImport {
         var text = ""
         var count = 0
         var totp: [TOTPEntry] = []
+        var logins: [LoginDetails] = []
     }
 
     /// Reads comma-separated values: quoted cells, doubled quotes and line breaks inside quotes are handled.
@@ -3362,7 +3433,9 @@ enum CSVImport {
                 } else {
                     cell.unicodeScalars.append(c)
                 }
-            } else if c == "\"" {
+            } else if c == "\"" && cell.isEmpty {
+                // A quote only opens a quoted cell at its start. Elsewhere it is an ordinary character, so one stray
+                // quote can't swallow the rest of the file.
                 inQuotes = true
             } else if c == "," {
                 row.append(cell); cell = ""
@@ -3404,9 +3477,10 @@ enum CSVImport {
         var result = Result()
         var blocks: [String] = []
 
-        func cell(_ row: [String], _ index: Int?) -> String {
+        func cell(_ row: [String], _ index: Int?, keepSpaces: Bool = false) -> String {
             guard let index, row.indices.contains(index) else { return "" }
-            return row[index].trimmingCharacters(in: .whitespacesAndNewlines)
+            // Passwords keep any leading or trailing spaces exactly as exported.
+            return keepSpaces ? row[index] : row[index].trimmingCharacters(in: .whitespacesAndNewlines)
         }
 
         let body = recognised ? Array(rows.dropFirst()) : rows
@@ -3420,24 +3494,19 @@ enum CSVImport {
             var title = cell(row, t)
             let url = cell(row, u)
             if title.isEmpty { title = url.isEmpty ? "(untitled)" : url }
-            var lines = [title]
-            if !url.isEmpty { lines.append("  URL: \(url)") }
-            let user = cell(row, n); if !user.isEmpty { lines.append("  Username: \(user)") }
-            let pass = cell(row, p); if !pass.isEmpty { lines.append("  Password: \(pass)") }
-            let note = cell(row, o)
-            if !note.isEmpty {
-                let noteLines = note.components(separatedBy: .newlines)
-                lines.append("  Notes: " + noteLines[0])
-                for extra in noteLines.dropFirst() { lines.append("         " + extra) }
-            }
+            var login = LoginDetails()
+            login.title = title
+            login.url = url
+            login.username = cell(row, n)
+            login.password = cell(row, p, keepSpaces: true)
+            login.notes = cell(row, o)
             let secret = cell(row, otp)
             if !secret.isEmpty, let entry = TOTP.parse(secret, fallbackName: title) {
                 var named = entry
                 if named.name == "Account" || named.name.isEmpty { named.name = title }
                 result.totp.append(named)
-                lines.append("  (two-factor secret saved under Two-factor codes)")
             }
-            blocks.append(lines.joined(separator: "\n"))
+            result.logins.append(login)
             result.count += 1
         }
         result.text = blocks.joined(separator: "\n\n")
@@ -3602,7 +3671,14 @@ enum QuickCapture {
         var offset = 0
         while offset + 4 <= data.count {
             let length = data[offset..<offset + 4].reduce(0) { ($0 << 8) | Int($1) }
-            guard length >= 32 + 28, offset + 4 + length <= data.count else { break }
+            if length < 32 + 28 {
+                // Not a real record, so the rest of the inbox can't be lined up. It is set aside (kept in the
+                // ".unreadable" file) instead of hiding every later note.
+                unreadable.append(data[offset...])
+                offset = data.count
+                break
+            }
+            guard offset + 4 + length <= data.count else { break }     // a record still being written: leave it
             let body = data[(offset + 4)..<(offset + 4 + length)]
             let whole = data[offset..<(offset + 4 + length)]
             offset += 4 + length
@@ -3953,7 +4029,8 @@ struct MizzleApp: App {
     @AppStorage("showMenuBarIcon") private var showMenuBarIcon = true
 
     var body: some Scene {
-        WindowGroup("Mizzle", id: "main") {
+        // The space before the name moves the title a touch away from the window buttons.
+        WindowGroup("\u{2002}Mizzle", id: "main") {
             ContentView()
                 .frame(minWidth: 940, minHeight: 700)
         }
@@ -5610,7 +5687,7 @@ struct ShortcutHelpView: View {
         ("Tools", [
             ("⇧⌘F", "Search everything (stores, logins, wallet, journal, notes and more)"),
             ("⌥⌘Z", "Show Mizzle (also in the Quick menu and the menu bar icon)"),
-            ("⌘N  /  ⌘S", "In Notes: new note / save")
+            ("⌘N", "In Notes: new note (notes save themselves)")
         ]),
         ("From any app", [
             ("⌃⌥⌘L", "Lock Mizzle at once, even when another app is in front (can be turned off in Settings)"),
@@ -5635,32 +5712,36 @@ struct ShortcutHelpView: View {
             ("Attachments", "Pictures, PDFs and any other file, each stored as its own encrypted file next to the vault. Preview, export, move or remove them. Up to 100 MB each."),
             ("Search", "The box beside the stores searches text, names, attachment names and the contents of documents. Options: match case, whole words, this store only. Find and replace while editing."),
             ("Clipboard", "Recent copies are remembered in memory only and wiped on lock. Pin items, put them back with ⌥⌘1 … ⌥⌘0. Anything Mizzle copies is concealed and cleared after a delay."),
-            ("History and trash", "Replaced text is kept as versions you can restore. Removed attachments wait in the trash until you empty it."),
+            ("History and trash", "Replaced text is kept as versions you can restore. Removed attachments wait in Recently deleted for 30 days, where they can be restored."),
             ("Two-factor codes", "Stores 6-digit authenticator codes (TOTP) so you can copy them without a phone."),
-            ("Entry labels, icons and favourites", "Right-click an entry to give it a colour label, a small icon or a star. Starred entries move to the top, and the star button at the bottom of the entry list shows just your favourites. Drag an entry to reorder it, or drop it on a store in the left list to move it there (or use Move to store)."),
+            ("Entry labels, icons and favourites", "Right-click an entry to give it a colour label, a small icon or a star. Starred entries move to the top of the list. Drag an entry to reorder it, or drop it on a store in the left list to move it there (or use Move to store)."),
             ("Password history", "When you change an entry's password, the old one is kept (the last five) under Previous passwords: show it, copy it or put it back. Clear history deletes them. They stay inside the encrypted vault, but they are included in the unencrypted \"Everything\" export."),
             ("Store icons, groups and duplicates", "Right-click a store for an icon, colour or Duplicate store (copies its text, entries and attachments). Dividers split the list into groups; click the arrow on a divider to fold the group above it, or use the Fold the last group row at the end."),
-            ("Editing a store and its entries", "Edit on a store opens its entries too, with one Save for all of it. Click the store's own name (or Summary) to go back to its text while you edit.")
+            ("Editing a store and its entries", "Edit on a store opens its entries too, with one Save for all of it. Click the store's own name (or Summary) to go back to its text while you edit. New entries are named Entry 1, Entry 2 and so on until you rename them. The button at the bottom of the store list, beside + and −, shows or hides the entries list.")
         ]),
-        ("Everyday tools (the buttons above the store, and the Tools menu)", [
-            ("Notes", "A plain text editor with many notes, search and word counts. Pin a note to keep it at the top of the list, and give notes tags (type one and press Return, or pick an existing one): click a tag above the list to show only those notes, right-click a tag to rename it or take it off every note. Notes save themselves a moment after you stop typing (you can turn Autosave off). Notes, tags and pins are saved encrypted inside the vault; each note can be saved as an ordinary .txt file, and text files can be imported."),
-            ("Journal", "A daily journal (with a square spot under the calendar, about as wide as it, for a photo of you: drag a picture onto it, or click it, then drag to move it and zoom in on the part you want; you can adjust it again any time) with four tabs: Write (mood, hours slept, weight, energy, tags, photos from your Mac or the Photos app, links, walks, runs, rides, hikes and swims with distance or minutes and place, private entries), Browse (month or whole-year calendar, days with entries are highlighted), Insights and Review and export (including print)."),
+        ("Everyday tools (the sidebar on the left, and the Tools menu)", [
+            ("Settings", "Five tabs: Security (encryption, privacy, Touch ID, decoy vault), Locking (auto-lock and the any-app shortcuts), Backups, Appearance (text size, search in pictures, menu bar icon) and About (version, encryption and where the vault is kept). Read-only access is set on the Change password screen."),
+            ("Sidebar", "The column down the left of the window: Stores, Notes, Journal, Photos, Contacts, Wallet, Vehicles and Bookmarks open beside it, in the main window. Click Stores to go back. Lock is at the bottom. While a store is being edited, the tools wait until you save or cancel."),
+            ("Notes", "A plain text editor with many notes, search and word counts. Pin a note to keep it at the top of the list, and give notes tags (type one and press Return, or pick an existing one): click a tag above the list to show only those notes, right-click a tag to rename it or take it off every note. Notes save themselves a moment after you stop typing, and a green Saved tick shows when they are on disk. Notes, tags and pins are saved encrypted inside the vault; each note can be saved as an ordinary .txt file, and text files can be imported."),
+            ("Journal", "A daily journal (with a square spot under the calendar, about as wide as it, for a photo of you: drag a picture onto it, or click it, then drag to move it and zoom in on the part you want; you can adjust it again any time) with four tabs: Write (mood, sleep and energy; hours slept, weight and weather; water, steps, caffeine and alcohol; resting heart rate and blood pressure, all shown or hidden with the small arrow beside Energy; tags, photos from your Mac or the Photos app, links, walks, runs, rides, hikes and swims with distance or minutes and place, private entries), Browse (month or whole-year calendar, days with entries are highlighted), Insights (charts of any of the ratings and numbers, by week or month) and Review and export (including print). Entries save themselves as you write."),
             ("Photos", "An encrypted photo gallery with albums, captions, tags, a full-size viewer, side-by-side compare and undo. Add pictures from your Mac or straight from the Photos app. Exports are unencrypted copies."),
             ("Voice memo", "Records audio in memory, optionally transcribes it, and saves it into a store as an encrypted attachment."),
             ("Contacts", "Friends, family and others in a list down the left: phone numbers, emails (with labels and copy buttons), address, birthday (a reminder shows in the list when it is near), favourites, groups and notes. Searchable, and kept encrypted in the vault."),
             ("Wallet and reminders", "A list down the left of cards, passports, licences, insurance, Medicare, memberships, rates, water, electricity and other documents, each with expiry date and warnings. Keep photos of the front and back (from the Photos app or your Mac); they are encrypted in the vault, shown one above the other, and can be swapped. Reminders are listed too."),
+            ("Vehicles", "Each vehicle with its details, photos and documents (from any store), kept encrypted in the vault. Saves itself as you type."),
+            ("Bookmarks", "Quick links to the sites you sign in to often. Click one to open it in your browser. Add, rename, filter and drag to reorder. Saves itself as you type."),
+            ("Import passwords from CSV", "Tools > Import passwords from CSV turns another password manager\u{2019}s export into login entries in the current store, with the passwords hidden. Two-factor secrets go into Two-factor codes. Delete the CSV file afterwards: it is not encrypted."),
             ("Search everything", "One search across stores, logins, wallet, contacts, journal, notes, and 2FA entries. Jump straight to a result."),
-            ("Clipboard panel", "The recent-copies list as a panel: pin, copy again or clear."),
-            ("Private page", "The bar above the stores opens one page of text of your own, apart from the ten stores. Right-click the bar to rename it."),
-            ("Unsaved edits", "If a store, its entries or the Private page is open for editing with changes you have not saved, quitting, closing the window and the Lock button ask first: Save, discard, or Cancel. The automatic locks (inactivity, sleep, the quick-lock shortcut) save those edits first and then lock. Notes and Journal save as you go."),
+            ("Clipboard panel", "The Clipboard button at the bottom right opens the recent-copies list: pin, copy again or clear."),
+            ("Unsaved edits", "If a store, its entries or the Private page is open for editing with changes you have not saved, quitting, closing the window and the Lock button ask first: Save, discard, or Cancel. The automatic locks (inactivity, sleep, the quick-lock shortcut) save those edits first and then lock. Notes, Journal, Contacts, Wallet, Vehicles and Bookmarks save themselves as you go, and anything still being typed in them is saved before Mizzle locks."),
             ("Vaults", "Encrypted disk images made by macOS itself, for big files (up to 1 TB each, no limit per file). They are listed at the top of Mizzle's menu bar menu: click a vault to open it (it appears in Finder like a drive) or to close it. Vault settings has shortcuts (\u{2303}\u{2325}\u{2318}M closes every vault; \u{2303}\u{2325}\u{2318}1 to 9 for single vaults), automatic backups, time limits and Touch ID. Locking Mizzle closes the vaults too, unless switched off. Tick \u{201C}Keep this password in Mizzle\u{201D} when opening a vault and, while Mizzle is unlocked, it opens without typing; a vault can also open by itself when Mizzle unlocks (Vault settings > Your vaults). An attachment can be moved into an open vault (right-click > Move to vault). The line under the vaults shows when Mizzle and each vault were last backed up."),
             ("Copy buttons", "Notes, Journal, the Private page and each entry's text have a Copy button for the text you have selected. ⌥C does the same. Journal also has a Case menu to change the selected text to capitals, small letters or Capitalised Words."),
             ("Menu bar icon and Quick menu", "The lock icon near the clock (and the Quick menu at the top of the screen) shows or hides Mizzle and locks at once. Only one copy of Mizzle can run: starting a second brings the first to the front."),
-            ("Video extras", "Chapters, subtitle and audio delay (Sync), frame stepping (, and .), zoom and pan, gamma and hue, picture-in-picture where the video supports it, and more for MKV, AVI and similar files with the VLC engine.")
+            ("Videos", "Videos kept in the vault play in Mizzle's own player with the standard macOS controls, decrypted in memory. For a full video library and player (MKV, AVI, subtitles and more), use the separate Mizzle Video app.")
         ]),
         ("Safety and recovery", [
             ("Password health", "Finds weak, reused and old passwords across all logins."),
-            ("Backups", "Scheduled backups of the vault (the encrypted vault, attachments and photos, plus, if you leave the box ticked, a plain Settings.plist with your settings that is NOT encrypted), with a verify step and a restore wizard. \"Apply saved settings\" puts the backup folder's Settings.plist back. Mizzle also keeps the last three versions of the vault file beside it. \"Back up everything\" makes one dated folder holding the vault, attachments and photos (all still encrypted), a Read me, and optionally your settings (those are not encrypted); \"Restore everything from a folder\" puts it all back. Your music and video files are not copied."),
+            ("Backups", "Tools > Backups and restore, or Settings > Backups. Scheduled backups of the vault (the encrypted vault, attachments and photos, plus, if you leave the box ticked, a plain Settings.plist with your settings that is NOT encrypted), with a verify step and a restore wizard. \"Apply saved settings\" puts the backup folder's Settings.plist back. Mizzle also keeps the last three versions of the vault file beside it. \"Back up everything\" makes one dated folder holding the vault, attachments and photos (all still encrypted), a Read me, and optionally your settings (those are not encrypted); \"Restore everything from a folder\" puts it all back. Your music and video files are not copied."),
             ("Recovery kit", "A printable sheet (with a QR code) for recovering access, and a Test my recovery step to prove it works."),
             ("Secure share", "Packs chosen items into an encrypted .mzshare file protected by its own password, and opens files others send you."),
             ("Private page", "The bar above the store list (called Private until you rename it: right-click it) opens a page of its own, apart from the ten stores, for typing in passwords and other private text. Click Edit, type, then Save. It is kept encrypted in the vault like everything else, and is included in backups, the encrypted export and the plain export."),
@@ -5672,11 +5753,11 @@ struct ShortcutHelpView: View {
         ]),
         ("Locking and privacy", [
             ("Auto-lock and lock on sleep", "Locks after a chosen time of inactivity, and when the Mac sleeps or the screen locks."),
-            ("Quick-lock ⌃⌥⌘L", "Locks at once from any app. Unsaved edits are discarded."),
+            ("Quick-lock ⌃⌥⌘L", "Locks at once from any app. Unsaved edits are saved first, then Mizzle locks."),
             ("Quick note ⌃⌥⌘N", "Jot a note from any app without unlocking. It is sealed with a public key so only the open vault can read it, then moved into Notes."),
-            ("Touch ID", "Optional unlock with Touch ID, stored in the Keychain. Less strict than typing the password."),
-            ("Decoy vault", "A hidden second vault in the same file that opens with a different password, for when you are forced to unlock. Set up in Settings."),
-            ("Read-only access", "Needs two passwords. Turn it on in Settings, then to look without being able to change anything, leave the first password blank and type only the second password. You see everything, but changing, copying, exporting, backing up, sharing and changing passwords are all turned off, and nothing is saved. An orange banner says Read-only access. Lock and unlock with both passwords for full access. Careful: anyone who learns the second password can read the vault, so make it a strong one. A vault with only one password can't use this, and a keyfile, if you use one, is still needed."),
+            ("Touch ID", "Optional unlock with Touch ID (Settings > Security), stored in the Keychain. Less strict than typing the password."),
+            ("Decoy vault", "A hidden second vault in the same file that opens with a different password, for when you are forced to unlock. Set up in Settings > Security."),
+            ("Read-only access", "Needs two passwords. Turn it on with Change password (under the second password), then to look without being able to change anything, leave the first password blank and type only the second password. You see everything, but changing, copying, exporting, backing up, sharing and changing passwords are all turned off, and nothing is saved. An orange banner says Read-only access. Lock and unlock with both passwords for full access. Careful: anyone who learns the second password can read the vault, so make it a strong one. A vault with only one password can't use this, and a keyfile, if you use one, is still needed."),
             ("Menu bar icon", "Keeps Mizzle available, locked, after the window is closed: show it, lock now.")
         ])
     ]
@@ -6766,7 +6847,7 @@ struct OnScreenKeyboard: View {
 /// One line of the security check.
 struct SecurityCheckItem: Identifiable {
     enum Status { case good, warn, off }
-    enum Action { case settings, backups, recoveryKit }
+    enum Action { case settings, backups, recoveryKit, changePassword }
     let id = UUID()
     let status: Status
     let title: String
@@ -7359,6 +7440,7 @@ struct JournalEntry: Codable, Identifiable, Equatable {
     enum CodingKeys: String, CodingKey {
         case id, day, time, title, text, mood, sleep, energy, tags, photos, cover, attachments
         case linkedWallet, linkedAlbums, linkedStores, isPrivate, updated, videos, activities, place, sleepHours, weightKg
+        case water, steps, caffeine, alcohol, weather, restingHeartRate, bloodPressureHigh, bloodPressureLow
     }
     var id = UUID()
     var day = Calendar.current.startOfDay(for: Date())
@@ -7382,6 +7464,28 @@ struct JournalEntry: Codable, Identifiable, Equatable {
     var place = ""                    // where you were
     var sleepHours = 0.0              // hours slept (0 = not recorded)
     var weightKg = 0.0                // body weight in kilograms (0 = not recorded)
+    var water = 0                     // glasses of water (0 = not recorded)
+    var steps = 0                     // steps walked, typed in from a phone or watch
+    var caffeine = 0                  // caffeinated drinks
+    var alcohol = 0                   // alcoholic drinks
+    var weather = ""                  // one of JournalWeather.choices, or "" (not recorded)
+    var restingHeartRate = 0          // beats per minute
+    var bloodPressureHigh = 0         // systolic, mmHg
+    var bloodPressureLow = 0          // diastolic, mmHg
+}
+
+/// The weather choices in the journal. Picked by hand, so nothing goes online.
+enum JournalWeather {
+    static let choices = ["Sunny", "Cloudy", "Rain", "Cold"]
+    static func symbol(_ name: String) -> String {
+        switch name {
+        case "Sunny": return "sun.max"
+        case "Cloudy": return "cloud"
+        case "Rain": return "cloud.rain"
+        case "Cold": return "snowflake"
+        default: return "questionmark"
+        }
+    }
 }
 
 extension JournalEntry {
@@ -7410,13 +7514,42 @@ extension JournalEntry {
         place = try c.decodeIfPresent(String.self, forKey: .place) ?? ""
         sleepHours = try c.decodeIfPresent(Double.self, forKey: .sleepHours) ?? 0
         weightKg = try c.decodeIfPresent(Double.self, forKey: .weightKg) ?? 0
+        water = try c.decodeIfPresent(Int.self, forKey: .water) ?? 0
+        steps = try c.decodeIfPresent(Int.self, forKey: .steps) ?? 0
+        caffeine = try c.decodeIfPresent(Int.self, forKey: .caffeine) ?? 0
+        alcohol = try c.decodeIfPresent(Int.self, forKey: .alcohol) ?? 0
+        weather = try c.decodeIfPresent(String.self, forKey: .weather) ?? ""
+        restingHeartRate = try c.decodeIfPresent(Int.self, forKey: .restingHeartRate) ?? 0
+        bloodPressureHigh = try c.decodeIfPresent(Int.self, forKey: .bloodPressureHigh) ?? 0
+        bloodPressureLow = try c.decodeIfPresent(Int.self, forKey: .bloodPressureLow) ?? 0
+    }
+
+    /// The new numbers (water, steps, drinks, weather, heart rate, blood pressure) are all empty.
+    var hasNoDailyNumbers: Bool {
+        water == 0 && steps == 0 && caffeine == 0 && alcohol == 0 && weather.isEmpty
+            && restingHeartRate == 0 && bloodPressureHigh == 0 && bloodPressureLow == 0
+    }
+
+    /// The new numbers as one short line, for the review and the text export ("" if none).
+    var dailyNumbersLine: String {
+        var parts: [String] = []
+        if !weather.isEmpty { parts.append("Weather: \(weather)") }
+        if water > 0 { parts.append("Water: \(water) glass\(water == 1 ? "" : "es")") }
+        if steps > 0 { parts.append("Steps: \(steps.formatted())") }
+        if caffeine > 0 { parts.append("Caffeine: \(caffeine) drink\(caffeine == 1 ? "" : "s")") }
+        if alcohol > 0 { parts.append("Alcohol: \(alcohol) drink\(alcohol == 1 ? "" : "s")") }
+        if restingHeartRate > 0 { parts.append("Resting heart rate: \(restingHeartRate) bpm") }
+        if bloodPressureHigh > 0 || bloodPressureLow > 0 {
+            parts.append("Blood pressure: \(bloodPressureHigh > 0 ? String(bloodPressureHigh) : "?")/\(bloodPressureLow > 0 ? String(bloodPressureLow) : "?")")
+        }
+        return parts.joined(separator: " · ")
     }
 
     /// True when there is nothing worth saving.
     var isBlank: Bool {
         text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && title.isEmpty && mood == 0 && sleep == 0
             && energy == 0 && photos.isEmpty && attachments.isEmpty && linkedWallet.isEmpty && linkedAlbums.isEmpty
-            && linkedStores.isEmpty && tags.isEmpty && videos.isEmpty && activities.isEmpty && place.isEmpty && sleepHours == 0 && weightKg == 0
+            && linkedStores.isEmpty && tags.isEmpty && videos.isEmpty && activities.isEmpty && place.isEmpty && sleepHours == 0 && weightKg == 0 && hasNoDailyNumbers
     }
 }
 
@@ -7618,6 +7751,15 @@ enum JournalTools {
         if !sleeps.isEmpty { out += String(format: " Average sleep %.1f h.", sleeps.reduce(0, +) / Double(sleeps.count)) }
         let weights = Dictionary(grouping: visible.filter { $0.weightKg > 0 }, by: \.day).compactMap { $0.value.last?.weightKg }
         if !weights.isEmpty { out += String(format: " Average weight %.1f kg.", weights.reduce(0, +) / Double(weights.count)) }
+        func dayAverage(_ value: (JournalEntry) -> Int) -> Double? {
+            let perDay = Dictionary(grouping: visible.filter { value($0) > 0 }, by: \.day).map { Double($0.value.map(value).max() ?? 0) }
+            return perDay.isEmpty ? nil : perDay.reduce(0, +) / Double(perDay.count)
+        }
+        if let v = dayAverage({ $0.water }) { out += String(format: " Average water %.1f glasses.", v) }
+        if let v = dayAverage({ $0.steps }) { out += " Average steps \(Int(v.rounded()).formatted())." }
+        if let v = dayAverage({ $0.caffeine }) { out += String(format: " Average caffeine %.1f drinks.", v) }
+        if let v = dayAverage({ $0.alcohol }) { out += String(format: " Average alcohol %.1f drinks.", v) }
+        if let v = dayAverage({ $0.restingHeartRate }) { out += " Average resting heart rate \(Int(v.rounded())) bpm." }
         out += "\n\n"
         let outings = totals(visible, in: nil)
         if !outings.isEmpty {
@@ -7641,6 +7783,7 @@ enum JournalTools {
             if e.weightKg > 0 { head += String(format: " · %.1f kg", e.weightKg) }
             out += "**\(head)**\n\n"
             if !e.place.isEmpty { out += "📍 \(e.place)\n\n" }
+            if !e.dailyNumbersLine.isEmpty { out += e.dailyNumbersLine + "\n\n" }
             for a in e.activities { out += "- " + line(a) + "\n" }
             if !e.activities.isEmpty { out += "\n" }
             if !e.text.isEmpty { out += e.text + "\n\n" }
@@ -7967,7 +8110,8 @@ struct JournalSheet: View {
     // Insights
     @ViewState private var weekly = false
     @ViewState private var activitySpan = 1
-    @ViewState private var metric = 0               // 0 mood, 1 sleep, 2 energy
+    @ViewState private var metric = 0               // 0 mood, 1 sleep, 2 energy, 3 and up: see `numberMetrics`
+    @AppStorage("journalShowNumbers") private var showNumbers = true   // hours slept, weight, water... rows
     // Review
     @ViewState private var span = Span.month
     @ViewState private var anchor = Date()
@@ -8004,6 +8148,77 @@ struct JournalSheet: View {
         var set = Set<String>()
         for e in entries where !e.isPrivate { for t in JournalTools.tags(of: e) { set.insert(t) } }
         return set.sorted()
+    }
+
+    /// True when this entry has any of the numbers in the rows that can be hidden.
+    private var draftHasNumbers: Bool {
+        draft.sleepHours > 0 || draft.weightKg > 0 || !draft.hasNoDailyNumbers
+    }
+
+    /// Shows or hides the hours slept, weight, water... rows. Filled in when hidden rows hold something.
+    private var numbersToggle: some View {
+        Button { showNumbers.toggle() } label: {
+            Image(systemName: showNumbers ? "chevron.up.circle" : (draftHasNumbers ? "chevron.down.circle.fill" : "chevron.down.circle"))
+                .font(.title3)
+        }
+        .buttonStyle(.borderless)
+        .help(showNumbers ? "Hide hours slept, weight, water, steps, drinks, weather and health numbers"
+                          : "Show hours slept, weight, water, steps, drinks, weather and health numbers")
+    }
+
+    /// The weather menu, on the top line next to weight.
+    private var weatherPicker: some View {
+        Picker("Weather", selection: $draft.weather) {
+            Text("\u{2014}").tag("")
+            ForEach(JournalWeather.choices, id: \.self) { name in
+                Label(name, systemImage: JournalWeather.symbol(name)).tag(name)
+            }
+        }
+        .fixedSize()
+    }
+
+    /// Water, steps, caffeine and alcohol.
+    private var dailyRow: some View {
+        HStack(spacing: 6) {
+            countField("Water", $draft.water, unit: "glasses", range: 0...40, step: 1, width: 44)
+            countField("Steps", $draft.steps, unit: "", range: 0...200_000, step: 500, width: 70).padding(.leading, 12)
+            countField("Caffeine", $draft.caffeine, unit: "drinks", range: 0...30, step: 1, width: 40).padding(.leading, 12)
+            countField("Alcohol", $draft.alcohol, unit: "drinks", range: 0...30, step: 1, width: 40).padding(.leading, 12)
+        }
+    }
+
+    /// Resting heart rate and blood pressure, for anyone who tracks them.
+    private var healthRow: some View {
+        HStack(spacing: 6) {
+            countField("Resting heart rate", $draft.restingHeartRate, unit: "bpm", range: 0...250, step: 1, width: 48)
+            Text("Blood pressure").padding(.leading, 12)
+            TextField("0", value: $draft.bloodPressureHigh, format: .number)
+                .textFieldStyle(.roundedBorder).frame(width: 48).multilineTextAlignment(.trailing)
+            Text("/").foregroundStyle(.secondary)
+            TextField("0", value: $draft.bloodPressureLow, format: .number)
+                .textFieldStyle(.roundedBorder).frame(width: 48).multilineTextAlignment(.trailing)
+            Text("mmHg").foregroundStyle(.secondary)
+            if draft.bloodPressureHigh > 0 || draft.bloodPressureLow > 0 {
+                Button { draft.bloodPressureHigh = 0; draft.bloodPressureLow = 0 } label: { Image(systemName: "xmark.circle.fill") }
+                    .buttonStyle(.borderless).help("Clear")
+            }
+        }
+    }
+
+    /// A whole-number box with a stepper and a clear button. 0 means not recorded.
+    private func countField(_ title: String, _ value: Binding<Int>, unit: String, range: ClosedRange<Int>,
+                            step: Int, width: CGFloat) -> some View {
+        HStack(spacing: 6) {
+            Text(title)
+            TextField("0", value: value, format: .number)
+                .textFieldStyle(.roundedBorder).frame(width: width).multilineTextAlignment(.trailing)
+            Stepper("", value: value, in: range, step: step).labelsHidden()
+            if !unit.isEmpty { Text(unit).foregroundStyle(.secondary) }
+            if value.wrappedValue > 0 {
+                Button { value.wrappedValue = 0 } label: { Image(systemName: "xmark.circle.fill") }
+                    .buttonStyle(.borderless).help("Clear")
+            }
+        }
     }
 
     private func commit() {
@@ -8074,7 +8289,7 @@ struct JournalSheet: View {
                 .labelsHidden()
                 .frame(maxWidth: 460)
                 Spacer()
-                Button("Done") { commit(); onClose() }.keyboardShortcut(.defaultAction)
+                SaveTick(dirty: dirty)
             }
             switch tab {
             case .write: writeTab
@@ -8084,10 +8299,29 @@ struct JournalSheet: View {
             }
         }
         .padding(16)
-        .frame(minWidth: 940, maxWidth: .infinity, minHeight: 640, maxHeight: .infinity)
+        .frame(minWidth: 760, maxWidth: .infinity, minHeight: 520, maxHeight: .infinity)
         .onAppear { load(day: selectedDay); portraitData = portrait; portraitSourceData = portraitSource; portraitCropValues = portraitCrop; portraitImage = portrait.flatMap { NSImage(data: $0) } }
         .onReceive(NotificationCenter.default.publisher(for: .journalWindowClosing)) { _ in commit() }
         .onChange(of: tab) { _ in if tab != .write { commit() } }
+        .onDisappear { commit() }
+        .task(id: draft) {
+            try? await Task.sleep(nanoseconds: 1_500_000_000)
+            if Task.isCancelled || draft.isBlank { return }
+            commit()
+        }
+        // The entry being typed is held until saved, so an automatic lock doesn't lose it.
+        .onChange(of: draft) { latest in
+            guard dirty else { UnsavedSheets.shared.remove("journalDraft"); return }
+            UnsavedSheets.shared.note("journalDraft") { content in
+                var entry = latest
+                entry.updated = Date()
+                if let i = content.journal.firstIndex(where: { $0.id == entry.id }) {
+                    if entry.isBlank { content.journal.remove(at: i) } else { content.journal[i] = entry }
+                } else if !entry.isBlank {
+                    content.journal.append(entry)
+                }
+            }
+        }
         .onChange(of: draft.isPrivate) { isPrivate in if isPrivate { revealed.insert(draft.id) } }
         .sheet(isPresented: $pickingPhotos) {
             photoPicker.photosAppPicker(isPresented: $pickingFromPhotosApp) { urls, finished in
@@ -8769,7 +9003,9 @@ struct JournalSheet: View {
                     moodRow
                     ratingRow("Sleep", $draft.sleep)
                     ratingRow("Energy", $draft.energy)
+                    numbersToggle
                 }
+                if showNumbers {
                 HStack(spacing: 6) {
                     Text("Hours slept")
                     TextField("0", value: $draft.sleepHours, format: .number.precision(.fractionLength(0...2)))
@@ -8789,6 +9025,10 @@ struct JournalSheet: View {
                         Button { draft.weightKg = 0 } label: { Image(systemName: "xmark.circle.fill") }
                             .buttonStyle(.borderless).help("Clear")
                     }
+                    weatherPicker.padding(.leading, 18)
+                }
+                dailyRow
+                healthRow
                 }
                 toolbar
                 if preview {
@@ -8822,7 +9062,6 @@ struct JournalSheet: View {
                 linkChips
             }
             HStack {
-                Button("Save") { commit() }.disabled(!dirty)
                 if stored != nil {
                     Button("Delete entry", role: .destructive) {
                         entries.removeAll { $0.id == draft.id }
@@ -8831,7 +9070,7 @@ struct JournalSheet: View {
                     }
                 }
                 Spacer()
-                Text(dirty ? "Unsaved changes" : "Saved").font(.footnote).foregroundStyle(.secondary)
+                SaveTick(dirty: dirty)
             }
         }
     }
@@ -9031,15 +9270,10 @@ struct JournalSheet: View {
             let inRange = entries.filter { interval.contains($0.day) }
             let avg: Double
             let count: Int
-            if metric == 4 {
-                let perDay = Dictionary(grouping: inRange.filter { $0.weightKg > 0 }, by: { cal.startOfDay(for: $0.day) })
-                    .compactMap { $0.value.last?.weightKg }
-                avg = perDay.isEmpty ? 0 : perDay.reduce(0, +) / Double(perDay.count)
-                count = perDay.count
-            } else if metric == 3 {
-                // One figure per day (the longest, if several entries record it), then the average of those days.
-                let perDay = Dictionary(grouping: inRange.filter { $0.sleepHours > 0 }, by: { cal.startOfDay(for: $0.day) })
-                    .map { $0.value.map(\.sleepHours).max() ?? 0 }
+            if let m = numberMetric {
+                // One figure per day (the last or the highest, if several entries record it), then the average of those days.
+                let perDay = Dictionary(grouping: inRange.filter { m.value($0) > 0 }, by: { cal.startOfDay(for: $0.day) })
+                    .map { day in m.useLast ? (day.value.last.map(m.value) ?? 0) : (day.value.map(m.value).max() ?? 0) }
                 avg = perDay.isEmpty ? 0 : perDay.reduce(0, +) / Double(perDay.count)
                 count = perDay.count
             } else {
@@ -9054,6 +9288,38 @@ struct JournalSheet: View {
         return out
     }
 
+    /// A measure the Insights chart can show, other than the 1-5 ratings.
+    private struct NumberMetric {
+        let tag: Int
+        let name: String
+        let unit: String
+        let color: Color
+        let relative: Bool              // bars start just below the lowest figure (weight, heart rate, blood pressure)
+        let useLast: Bool               // several entries on one day: take the last (else the highest)
+        let decimals: Int
+        let value: (JournalEntry) -> Double
+    }
+
+    private static let numberMetrics: [NumberMetric] = [
+        NumberMetric(tag: 3, name: "Hours slept", unit: "h", color: .indigo, relative: false, useLast: false, decimals: 1) { $0.sleepHours },
+        NumberMetric(tag: 4, name: "Weight", unit: "kg", color: .teal, relative: true, useLast: true, decimals: 1) { $0.weightKg },
+        NumberMetric(tag: 5, name: "Water", unit: "glasses", color: .cyan, relative: false, useLast: false, decimals: 1) { Double($0.water) },
+        NumberMetric(tag: 6, name: "Steps", unit: "steps", color: .green, relative: false, useLast: false, decimals: 0) { Double($0.steps) },
+        NumberMetric(tag: 7, name: "Caffeine", unit: "drinks", color: .brown, relative: false, useLast: false, decimals: 1) { Double($0.caffeine) },
+        NumberMetric(tag: 8, name: "Alcohol", unit: "drinks", color: .purple, relative: false, useLast: false, decimals: 1) { Double($0.alcohol) },
+        NumberMetric(tag: 9, name: "Resting heart rate", unit: "bpm", color: .red, relative: true, useLast: true, decimals: 0) { Double($0.restingHeartRate) },
+        NumberMetric(tag: 10, name: "Blood pressure (upper)", unit: "mmHg", color: .pink, relative: true, useLast: true, decimals: 0) { Double($0.bloodPressureHigh) },
+    ]
+
+    private var numberMetric: NumberMetric? { Self.numberMetrics.first { $0.tag == metric } }
+
+    /// Bar height (0...1) for a number measure: relative ones start below the lowest figure, the rest start at 0.
+    private func numberFraction(_ v: Double, _ data: [Bucket], _ m: NumberMetric) -> Double {
+        if m.relative { return weightFraction(v, data) }
+        let hi = data.filter { $0.count > 0 }.map(\.value).max() ?? 0
+        return hi > 0 ? min(1, v / hi) : 0
+    }
+
     private func weightFraction(_ v: Double, _ data: [Bucket]) -> Double {
         let vals = data.filter { $0.count > 0 }.map(\.value)
         guard let lo = vals.min(), let hi = vals.max(), v > 0 else { return 0 }
@@ -9061,21 +9327,43 @@ struct JournalSheet: View {
         return min(1, max(0.05, (v - floor) / max(0.001, hi - floor)))
     }
 
+    private func barLabel(_ v: Double) -> String {
+        guard let m = numberMetric else { return String(format: "%.1f", v) }
+        if m.tag == 6 && v >= 1000 { return String(format: "%.1fk", v / 1000) }
+        return m.decimals == 0 ? String(Int(v.rounded())) : String(format: "%.1f", v)
+    }
+
+    private func barFraction(_ v: Double, _ data: [Bucket]) -> Double {
+        if let m = numberMetric {
+            // Hours slept keeps its fixed 12-hour scale, as before.
+            return m.tag == 3 ? min(v, 12) / 12 : numberFraction(v, data, m)
+        }
+        return v / 5
+    }
+
     private var chart: some View {
         let data = buckets()
         return HStack(alignment: .bottom, spacing: 6) {
             ForEach(data) { b in
                 VStack(spacing: 3) {
-                    Text(b.count == 0 ? "" : String(format: "%.1f", b.value)).font(.caption2).foregroundStyle(.secondary)
+                    Text(b.count == 0 ? "" : barLabel(b.value)).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
                     RoundedRectangle(cornerRadius: 3)
-                        .fill(((metric == 3 || metric == 4) ? (metric == 4 ? Color.teal : Color.indigo) : JournalMood.color(max(1, Int(b.value.rounded())))).opacity(b.count == 0 ? 0.1 : 0.8))
-                        .frame(height: max(3, CGFloat(metric == 4 ? weightFraction(b.value, data) : (metric == 3 ? min(b.value, 12) / 12 : b.value / 5)) * 140))
+                        .fill((numberMetric?.color ?? JournalMood.color(max(1, Int(b.value.rounded())))).opacity(b.count == 0 ? 0.1 : 0.8))
+                        .frame(height: max(3, CGFloat(barFraction(b.value, data)) * 140))
                     Text(b.label).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
                 }
                 .frame(maxWidth: .infinity)
             }
         }
         .frame(height: 190, alignment: .bottom)
+    }
+
+    private var metricNote: String {
+        let span = "the last 12 \(weekly ? "weeks" : "months")"
+        guard let m = numberMetric else { return "Average of \(span), from the 1\u{2013}5 ratings you gave." }
+        var note = "Average \(m.name.lowercased()) (\(m.unit)) per day over \(span), on the days you recorded it."
+        if m.relative { note += " Bars start just below your lowest figure so changes are easy to see." }
+        return note
     }
 
     private var insightsTab: some View {
@@ -9092,17 +9380,17 @@ struct JournalSheet: View {
         return ScrollView {
             VStack(alignment: .leading, spacing: 12) {
                 HStack {
-                    Picker("", selection: $metric) {
-                        Text("Mood").tag(0); Text("Sleep").tag(1); Text("Energy").tag(2); Text("Hours slept").tag(3); Text("Weight").tag(4)
+                    Picker("Show", selection: $metric) {
+                        Text("Mood").tag(0); Text("Sleep").tag(1); Text("Energy").tag(2)
+                        Divider()
+                        ForEach(Self.numberMetrics, id: \.tag) { m in Text(m.name).tag(m.tag) }
                     }
-                    .pickerStyle(.segmented).labelsHidden().frame(width: 400)
+                    .pickerStyle(.menu).fixedSize()
                     Picker("", selection: $weekly) { Text("Weekly").tag(true); Text("Monthly").tag(false) }
                         .pickerStyle(.segmented).labelsHidden().frame(width: 180)
                     Spacer()
                 }
-                Text(metric == 4 ? "Average weight (kg) over the last 12 \(weekly ? "weeks" : "months"), from the days you recorded it. Bars start just below your lowest figure so changes are easy to see."
-                                 : metric == 3 ? "Average hours slept per day over the last 12 \(weekly ? "weeks" : "months"), on the days you recorded it."
-                                 : "Average of the last 12 \(weekly ? "weeks" : "months"), from the 1–5 ratings you gave.")
+                Text(metricNote)
                     .font(.footnote).foregroundStyle(.secondary)
                 chart
                 Divider()
@@ -9446,14 +9734,33 @@ func copyEditorSelectionToClipboard() -> Bool {
     return true
 }
 
+/// Notes waiting to be saved, with the ids the Notes window has seen. Anything in the vault that is not in `known`
+/// (a quick note that arrived meanwhile) is kept, instead of being overwritten by the window's older list.
+struct NotesChange {
+    var notes: [NoteItem]
+    var known: Set<UUID>
+
+    func merged(into current: [NoteItem]) -> [NoteItem] {
+        let listed = Set(notes.map { $0.id })
+        return notes + current.filter { !known.contains($0.id) && !listed.contains($0.id) }
+    }
+}
+
+/// What is typed in the Notes window but not saved yet, so locking can save it first. Memory only.
+final class UnsavedNotes {
+    static let shared = UnsavedNotes()
+    var waiting: NotesChange?
+}
+
 struct NotesSheet: View {
     let initial: [NoteItem]
-    let onSave: ([NoteItem]) -> Void
+    let onSave: (NotesChange) -> Void
     let onExported: (String) -> Void
     let onClose: () -> Void
 
     @ViewState private var notes: [NoteItem] = []
     @ViewState private var saved: [NoteItem] = []
+    @ViewState private var known = Set<UUID>()               // every note this window has shown
     @ViewState private var selection: UUID?
     @ViewState private var query = ""
     @ViewState private var loaded = false
@@ -9461,7 +9768,6 @@ struct NotesSheet: View {
     @ViewState private var message: String?
     @AppStorage("notesMonospaced") private var mono = false
     @AppStorage("notesFontSize") private var fontSize = 14
-    @AppStorage("notesAutosave") private var autosave = true
     @ViewState private var activeTags = Set<String>()        // lowercased tags the list is filtered by
     @ViewState private var tagDraft = ""
     @ViewState private var renamingTag: String?
@@ -9592,8 +9898,10 @@ struct NotesSheet: View {
     private func save() {
         guard dirty else { return }
         saved = notes
-        onSave(notes)
-        message = "Saved"
+        UnsavedNotes.shared.waiting = nil
+        let seen = known.union(notes.map { $0.id })      // includes notes made here, so deleting one later sticks
+        known = seen
+        onSave(NotesChange(notes: notes, known: seen))
     }
 
     private func newNote() {
@@ -9685,15 +9993,11 @@ struct NotesSheet: View {
                 .frame(width: 0, height: 0).opacity(0).accessibilityHidden(true)
             HStack {
                 Text("Notes").font(.headline)
-                if dirty { Text("unsaved changes").font(.caption).foregroundStyle(.orange) }
-                else if let message { Text(message).font(.caption).foregroundStyle(.secondary) }
+                SaveTick(dirty: dirty, usesQueue: false)
+                if let message { Text(message).font(.caption).foregroundStyle(.secondary) }
                 Spacer()
-                Toggle("Autosave", isOn: $autosave).toggleStyle(.checkbox).font(.caption)
-                    .help("Saves a moment after you stop typing")
                 Button("Copy") { message = copyEditorSelectionToClipboard() ? "Copied the selected text" : "Select some text first" }
                     .help("Copies the text you have selected (⌥C)")
-                Button("Save  \u{2318}S", action: save).keyboardShortcut("s", modifiers: .command).disabled(!dirty)
-                Button("Done", action: closeNow).keyboardShortcut(.defaultAction)
             }
             .padding(12)
             Divider()
@@ -9822,22 +10126,40 @@ struct NotesSheet: View {
             Text("Notes are saved encrypted inside the vault. Saving a note as a .txt file makes an ordinary, unencrypted copy.")
                 .font(.footnote).foregroundStyle(.secondary).padding(8)
         }
-        .frame(width: 820, height: 560)
+        .frame(minWidth: 640, maxWidth: .infinity, minHeight: 480, maxHeight: .infinity)
         .onAppear {
             guard !loaded else { return }
             loaded = true
             notes = initial
             saved = initial
+            known = Set(initial.map { $0.id })
             selection = initial.sorted { $0.updated > $1.updated }.first?.id
         }
         .onChange(of: selection) { _ in
             save()
             tagDraft = ""
         }
+        // A quick note was added to the vault while this window is open: show it here too.
+        .onChange(of: initial) { latest in
+            guard loaded else { return }
+            let arrived = latest.filter { !known.contains($0.id) }
+            guard !arrived.isEmpty else { return }
+            known.formUnion(arrived.map { $0.id })
+            let listed = Set(notes.map { $0.id })
+            let fresh = arrived.filter { !listed.contains($0.id) }
+            saved.append(contentsOf: fresh)
+            notes.append(contentsOf: fresh)
+        }
+        .onChange(of: notes) { latest in
+            guard loaded else { return }
+            let seen = known.union(latest.map { $0.id })
+            known = seen
+            UnsavedNotes.shared.waiting = latest == saved ? nil : NotesChange(notes: latest, known: seen)
+        }
         .onDisappear { save() }
         // Autosave: a moment after the last change, the notes are saved (encrypted) into the vault.
         .task(id: notes) {
-            guard autosave, loaded else { return }
+            guard loaded else { return }
             try? await Task.sleep(nanoseconds: 1_500_000_000)
             if Task.isCancelled { return }
             save()
@@ -10921,25 +11243,45 @@ struct SharePackage: Codable, Equatable {
 
 /// A few chosen items in one password-protected file for someone else. They open it with Mizzle.
 enum SecureShare {
-    static let magic = Data("MZS1".utf8)
+    /// Shares written now: "MZS2", the PBKDF2 round count (4 bytes), a salt and the sealed package. The round count
+    /// is part of the header, so the count can be raised later without breaking shares already sent.
+    static let magic = Data("MZS2".utf8)
+    /// Shares written by earlier versions: "MZS1", a salt and the sealed package, always at the current count.
+    static let legacyMagic = Data("MZS1".utf8)
 
     static func write(_ package: SharePackage, password: String, to url: URL) throws {
         let plain = try JSONEncoder().encode(package)
         let salt = (0..<Vault.saltLength).map { _ in UInt8.random(in: 0...255) }
-        let key = try Vault.deriveKey(password: password, salt: salt)
-        let sealed = try AES.GCM.seal(plain, using: key, authenticating: magic)
+        let rounds = Vault.iterations
+        var header = magic
+        withUnsafeBytes(of: rounds.bigEndian) { header.append(contentsOf: $0) }
+        let key = try Vault.deriveKey(password: password, salt: salt, rounds: rounds)
+        let sealed = try AES.GCM.seal(plain, using: key, authenticating: header)
         guard let combined = sealed.combined else { throw VaultError.badFile }
-        try (magic + Data(salt) + combined).write(to: url, options: .atomic)
+        try (header + Data(salt) + combined).write(to: url, options: .atomic)
     }
 
     static func read(_ url: URL, password: String) throws -> SharePackage {
         let data = try Data(contentsOf: url)
-        guard data.count > magic.count + Vault.saltLength + 28, data.prefix(magic.count) == magic else { throw VaultError.badFile }
-        let body = data.dropFirst(magic.count)
+        let rounds: UInt32
+        let aad: Data
+        let body: Data
+        if data.prefix(magic.count) == magic, data.count > 8 + Vault.saltLength + 28 {
+            rounds = data.dropFirst(4).prefix(4).reduce(UInt32(0)) { ($0 << 8) | UInt32($1) }
+            guard rounds > 0, rounds <= 50_000_000 else { throw VaultError.badFile }
+            aad = data.prefix(8)
+            body = data.dropFirst(8)
+        } else if data.prefix(legacyMagic.count) == legacyMagic, data.count > legacyMagic.count + Vault.saltLength + 28 {
+            rounds = Vault.iterations
+            aad = legacyMagic
+            body = data.dropFirst(legacyMagic.count)
+        } else {
+            throw VaultError.badFile
+        }
         let salt = [UInt8](body.prefix(Vault.saltLength))
-        let key = try Vault.deriveKey(password: password, salt: salt)
+        let key = try Vault.deriveKey(password: password, salt: salt, rounds: rounds)
         let box = try AES.GCM.SealedBox(combined: body.dropFirst(Vault.saltLength))
-        let plain = try AES.GCM.open(box, using: key, authenticating: magic)
+        let plain = try AES.GCM.open(box, using: key, authenticating: aad)
         return try JSONDecoder().decode(SharePackage.self, from: plain)
     }
 
@@ -11789,7 +12131,7 @@ struct BookmarksSheet: View {
 
     @ViewState private var working: [BookmarkItem] = []
     @ViewState private var search = ""
-    @ViewState private var showSaved = false
+    @ViewState private var edited = false
 
     /// Dropdown label: the name plus the first 20 characters of the address.
     private func menuLabel(_ b: BookmarkItem) -> String {
@@ -11800,9 +12142,7 @@ struct BookmarksSheet: View {
     }
 
     private func save() {
-        onSave(working)
-        showSaved = true
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { showSaved = false }
+        if working != items { onSave(working) }
     }
 
     /// Rows shown in the editable list, filtered by the search box (name or address).
@@ -11840,18 +12180,11 @@ struct BookmarksSheet: View {
                 if !working.isEmpty {
                     Text("(\(working.count))").font(.subheadline).foregroundStyle(.secondary)
                 }
-                if showSaved {
-                    Label("Saved", systemImage: "checkmark.circle.fill")
-                        .font(.footnote).foregroundStyle(.green)
-                        .transition(.opacity)
-                }
+                SaveTick(dirty: working != items)
                 Spacer()
                 Button { search = ""; working.insert(BookmarkItem(), at: 0) } label: {
                     Label("Add bookmark", systemImage: "plus")
                 }
-                Button("Save") { save() }
-                Button("Done") { onSave(working); onClose() }
-                    .keyboardShortcut(.defaultAction)
             }
             Text("Quick links to the sites you sign in to often. They're kept encrypted in your vault; clicking one opens it in your browser.")
                 .font(.footnote).foregroundStyle(.secondary)
@@ -11913,9 +12246,18 @@ struct BookmarksSheet: View {
             Spacer(minLength: 0)
         }
         .padding(24)
-        .frame(minWidth: 720, idealWidth: 760, maxWidth: .infinity,
-               minHeight: 640, idealHeight: 720, maxHeight: .infinity)
+        .frame(minWidth: 640, maxWidth: .infinity, minHeight: 480, maxHeight: .infinity)
         .onAppear { working = items }
+        .onDisappear { save() }
+        .task(id: working) {
+            try? await Task.sleep(nanoseconds: 1_500_000_000)
+            if Task.isCancelled { return }
+            if working != items { save() } else if edited && !UnsavedSheets.shared.isEmpty { onSave(working) }
+        }
+        .onChange(of: working) { latest in
+            if latest != items { edited = true }
+            if edited { UnsavedSheets.shared.note("bookmarks") { $0.bookmarks = latest } }
+        }
     }
 }
 
@@ -11967,6 +12309,7 @@ struct VehiclesSheet: View {
     @ViewState private var selection: UUID?
     @ViewState private var saved: [VehicleItem] = []
     @ViewState private var loaded = false
+    @ViewState private var edited = false
     @ViewState private var confirmDelete = false
     @ViewState private var fileStore = 0
     @ViewState private var adding = false
@@ -12282,26 +12625,26 @@ struct VehiclesSheet: View {
             }
             VStack(alignment: .leading, spacing: 14) {
                 HStack(alignment: .top, spacing: 14) {
-                    TextField("Name (for example \u{201C}Work ute\u{201D})", text: $items[i].name)
+                    TextField("Name (for example \u{201C}Work ute\u{201D})", text: $items.element(i).name)
                         .textFieldStyle(.roundedBorder).font(.title3)
                     Button(role: .destructive) { confirmDelete = true } label: { Label("Delete", systemImage: "trash") }
                 }
                 Text("Details").font(.headline)
-                field("Make", $items[i].make)
-                field("Model", $items[i].model)
-                field("Year", $items[i].year)
-                field("Colour", $items[i].colour)
-                field("Number plate", $items[i].plate, copyable: true)
-                field("VIN", $items[i].vin, copyable: true)
+                field("Make", $items.element(i).make)
+                field("Model", $items.element(i).model)
+                field("Year", $items.element(i).year)
+                field("Colour", $items.element(i).colour)
+                field("Number plate", $items.element(i).plate, copyable: true)
+                field("VIN", $items.element(i).vin, copyable: true)
                 Text("Registration and insurance").font(.headline)
-                dateRow("Rego expires", $items[i].regoExpiry)
-                field("Insurer", $items[i].insurer)
-                field("Policy number", $items[i].policyNumber, copyable: true)
-                dateRow("Insurance renews", $items[i].insuranceRenewal)
+                dateRow("Rego expires", $items.element(i).regoExpiry)
+                field("Insurer", $items.element(i).insurer)
+                field("Policy number", $items.element(i).policyNumber, copyable: true)
+                dateRow("Insurance renews", $items.element(i).insuranceRenewal)
                 servicesSection(i)
                 filesSection(i)
                 Text("Notes").font(.headline)
-                TextEditor(text: $items[i].notes).frame(height: 90).border(Color.secondary.opacity(0.3))
+                TextEditor(text: $items.element(i).notes).frame(height: 90).border(Color.secondary.opacity(0.3))
             }
             }
             .padding(14)
@@ -12314,15 +12657,20 @@ struct VehiclesSheet: View {
         }
     }
 
+    @MainActor private func autosaveSoon() async {
+        guard loaded else { return }
+        try? await Task.sleep(nanoseconds: 1_500_000_000)
+        if Task.isCancelled { return }
+        if dirty { save() } else if edited && !UnsavedSheets.shared.isEmpty { onSave(items) }
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             HStack {
                 Text("Vehicles").font(.headline)
-                if dirty { Text("unsaved changes").font(.caption).foregroundStyle(.orange) }
+                SaveTick(dirty: dirty)
                 Spacer()
                 Button { addVehicle() } label: { Label("Add", systemImage: "plus") }
-                Button("Save", action: save).keyboardShortcut("s", modifiers: .command).disabled(!dirty)
-                Button("Done") { save(); onClose() }.keyboardShortcut(.defaultAction)
             }
             .padding(12)
             Divider()
@@ -12340,13 +12688,13 @@ struct VehiclesSheet: View {
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                     }
                 }
-                .frame(minWidth: 740)
+                .frame(minWidth: 520)
             }
             Divider()
             Text("Vehicles are encrypted inside the vault.")
                 .font(.footnote).foregroundStyle(.secondary).padding(8)
         }
-        .frame(width: 1100, height: 760)
+        .frame(minWidth: 640, maxWidth: .infinity, minHeight: 480, maxHeight: .infinity)
         .onAppear {
             guard !loaded else { return }
             loaded = true
@@ -12354,8 +12702,15 @@ struct VehiclesSheet: View {
             fileStore = storeNames.indices.contains(startStore) ? startStore : 0
             selection = sorted.first?.id
         }
+        // Held until saved, so an automatic lock doesn't lose what was just typed.
+        .onChange(of: items) { latest in
+            if latest != saved { edited = true }
+            if edited { UnsavedSheets.shared.note("vehicles") { $0.vehicles = latest } }
+        }
         .onChange(of: selection) { _ in save() }
         .onDisappear { save() }
+        // Autosave: a moment after the last change.
+        .task(id: items) { await autosaveSoon() }
         .sheet(item: $photoEdit) { edit in
             PortraitAdjustSheet(image: edit.image, zoom: edit.start[0], dx: edit.start[1], dy: edit.start[2],
                                 onUse: { z, x, y in finishAdjust(edit, zoom: z, dx: x, dy: y) },
@@ -12372,6 +12727,7 @@ struct ContactsSheet: View {
     @ViewState private var selection: UUID?
     @ViewState private var saved: [ContactItem] = []
     @ViewState private var loaded = false
+    @ViewState private var edited = false
     @ViewState private var search = ""
     @ViewState private var groupFilter = "All"
     @ViewState private var confirmDelete = false
@@ -12508,7 +12864,7 @@ struct ContactsSheet: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
                 HStack {
-                    Picker("Group", selection: $items[i].group) {
+                    Picker("Group", selection: $items.element(i).group) {
                         ForEach(ContactItem.groups, id: \.self) { Text($0).tag($0) }
                         if !ContactItem.groups.contains(items[i].group) { Text(items[i].group).tag(items[i].group) }
                     }
@@ -12520,24 +12876,24 @@ struct ContactsSheet: View {
                     Spacer()
                     Button(role: .destructive) { confirmDelete = true } label: { Label("Delete", systemImage: "trash") }
                 }
-                TextField("Name", text: $items[i].name).textFieldStyle(.roundedBorder).font(.title3)
-                TextField("Nickname", text: $items[i].nickname).textFieldStyle(.roundedBorder)
+                TextField("Name", text: $items.element(i).name).textFieldStyle(.roundedBorder).font(.title3)
+                TextField("Nickname", text: $items.element(i).nickname).textFieldStyle(.roundedBorder)
                 Text("Phone").font(.headline)
-                fieldRows($items[i].phones, labels: ContactItem.phoneLabels, placeholder: "Phone number", icon: "phone")
+                fieldRows($items.element(i).phones, labels: ContactItem.phoneLabels, placeholder: "Phone number", icon: "phone")
                 Text("Email").font(.headline)
-                fieldRows($items[i].emails, labels: ContactItem.emailLabels, placeholder: "Email address", icon: "envelope")
+                fieldRows($items.element(i).emails, labels: ContactItem.emailLabels, placeholder: "Email address", icon: "envelope")
                 Text("Address").font(.headline)
-                TextEditor(text: $items[i].address).frame(height: 60).border(Color.secondary.opacity(0.3))
+                TextEditor(text: $items.element(i).address).frame(height: 60).border(Color.secondary.opacity(0.3))
                 Toggle("Has a birthday", isOn: Binding(
-                    get: { items[i].birthday != nil },
-                    set: { on in items[i].birthday = on ? (items[i].birthday ?? Date()) : nil }))
+                    get: { items.indices.contains(i) && items[i].birthday != nil },
+                    set: { on in if items.indices.contains(i) { items[i].birthday = on ? (items[i].birthday ?? Date()) : nil } }))
                 if items[i].birthday != nil {
-                    DatePicker("Birthday", selection: Binding(get: { items[i].birthday ?? Date() }, set: { items[i].birthday = $0 }),
+                    DatePicker("Birthday", selection: Binding(get: { (items.indices.contains(i) ? items[i].birthday : nil) ?? Date() }, set: { if items.indices.contains(i) { items[i].birthday = $0 } }),
                                displayedComponents: .date)
                     if let b = birthdayText(items[i]) { Text(b).font(.callout).foregroundStyle(.orange) }
                 }
                 Text("Notes").font(.headline)
-                TextEditor(text: $items[i].notes).frame(height: 90).border(Color.secondary.opacity(0.3))
+                TextEditor(text: $items.element(i).notes).frame(height: 90).border(Color.secondary.opacity(0.3))
             }
             .padding(14)
         }
@@ -12547,6 +12903,13 @@ struct ContactsSheet: View {
         } message: {
             Text("This contact is removed from the vault.")
         }
+    }
+
+    @MainActor private func autosaveSoon() async {
+        guard loaded else { return }
+        try? await Task.sleep(nanoseconds: 1_500_000_000)
+        if Task.isCancelled { return }
+        if dirty { save() } else if edited && !UnsavedSheets.shared.isEmpty { onSave(items) }
     }
 
     var body: some View {
@@ -12560,8 +12923,7 @@ struct ContactsSheet: View {
                     .disabled(items.isEmpty)
                     .help("Save everyone as a PDF you can print or share")
                 Button { addContact() } label: { Label("Add", systemImage: "plus") }
-                Button("Save", action: save).keyboardShortcut("s", modifiers: .command).disabled(!dirty)
-                Button("Done") { save(); onClose() }.keyboardShortcut(.defaultAction)
+                SaveTick(dirty: dirty)
             }
             .padding(12)
             Divider()
@@ -12585,15 +12947,22 @@ struct ContactsSheet: View {
             Text("Contacts are encrypted inside the vault. They are not shared with the Contacts app.")
                 .font(.footnote).foregroundStyle(.secondary).padding(8)
         }
-        .frame(width: 860, height: 640)
+        .frame(minWidth: 640, maxWidth: .infinity, minHeight: 480, maxHeight: .infinity)
         .onAppear {
             guard !loaded else { return }
             loaded = true
             saved = items
             selection = visible.first?.id
         }
+        // Held until saved, so an automatic lock doesn't lose what was just typed.
+        .onChange(of: items) { latest in
+            if latest != saved { edited = true }
+            if edited { UnsavedSheets.shared.note("contacts") { $0.contacts = latest } }
+        }
         .onChange(of: selection) { _ in save() }
         .onDisappear { save() }
+        // Autosave: a moment after the last change.
+        .task(id: items) { await autosaveSoon() }
         .alert("Save contacts as a PDF?", isPresented: $confirmExport) {
             Button("Choose where to save…") { exportPDF() }
             Button("Cancel", role: .cancel) {}
@@ -12624,6 +12993,7 @@ struct WalletSheet: View {
     @ViewState private var savedReminders: [ReminderItem] = []
     @ViewState private var removedImages: [UUID] = []
     @ViewState private var loaded = false
+    @ViewState private var edited = false
     @ViewState private var message: String?
     @ViewState private var reveal = false
     @ViewState private var importing = false
@@ -12669,6 +13039,14 @@ struct WalletSheet: View {
         return nil
     }
 
+    private func holdChanges() {
+        guard loaded else { return }
+        if dirty { edited = true }
+        guard edited else { return }
+        let held = items, heldReminders = reminders
+        UnsavedSheets.shared.note("wallet") { $0.wallet = held; $0.reminders = heldReminders }
+    }
+
     private func save() {
         guard dirty else { return }
         savedItems = items
@@ -12676,7 +13054,6 @@ struct WalletSheet: View {
         let removed = removedImages
         removedImages = []
         onSave(items, reminders, removed)
-        message = "Saved"
     }
 
     private func addItem(_ kind: String) {
@@ -12829,18 +13206,18 @@ struct WalletSheet: View {
             .frame(width: 360)
             VStack(alignment: .leading, spacing: 12) {
                 HStack {
-                    Picker("Type", selection: $items[i].kind) {
+                    Picker("Type", selection: $items.element(i).kind) {
                         ForEach(WalletItem.kinds, id: \.self) { Text($0).tag($0) }
                     }
                     .frame(width: 220)
                     Spacer()
                     Button(role: .destructive) { deleteSelected() } label: { Label("Delete", systemImage: "trash") }
                 }
-                TextField("Name (for example Visa ending 1234)", text: $items[i].title).textFieldStyle(.roundedBorder)
-                TextField("Holder", text: $items[i].holder).textFieldStyle(.roundedBorder)
+                TextField("Name (for example Visa ending 1234)", text: $items.element(i).title).textFieldStyle(.roundedBorder)
+                TextField("Holder", text: $items.element(i).holder).textFieldStyle(.roundedBorder)
                 HStack {
                     Group {
-                        if reveal { TextField("Number", text: $items[i].number) } else { SecureField("Number", text: $items[i].number) }
+                        if reveal { TextField("Number", text: $items.element(i).number) } else { SecureField("Number", text: $items.element(i).number) }
                     }
                     .textFieldStyle(.roundedBorder)
                     Button { reveal.toggle() } label: { Image(systemName: reveal ? "eye.slash" : "eye") }.buttonStyle(.borderless)
@@ -12849,18 +13226,18 @@ struct WalletSheet: View {
                         .disabled(items[i].number.isEmpty)
                 }
                 Toggle("Has an expiry date", isOn: Binding(
-                    get: { items[i].expiry != nil },
-                    set: { on in items[i].expiry = on ? (items[i].expiry ?? Calendar.current.date(byAdding: .year, value: 1, to: Date())) : nil }))
+                    get: { items.indices.contains(i) && items[i].expiry != nil },
+                    set: { on in if items.indices.contains(i) { items[i].expiry = on ? (items[i].expiry ?? Calendar.current.date(byAdding: .year, value: 1, to: Date())) : nil } }))
                 if items[i].expiry != nil {
-                    DatePicker("Expires", selection: Binding(get: { items[i].expiry ?? Date() }, set: { items[i].expiry = $0 }),
+                    DatePicker("Expires", selection: Binding(get: { (items.indices.contains(i) ? items[i].expiry : nil) ?? Date() }, set: { if items.indices.contains(i) { items[i].expiry = $0 } }),
                                displayedComponents: .date)
-                    Stepper("Remind me \(items[i].remindDays) days before", value: $items[i].remindDays, in: 1...365)
+                    Stepper("Remind me \(items[i].remindDays) days before", value: $items.element(i).remindDays, in: 1...365)
                     let s = status(items[i])
                     Text(s.0).font(.callout).foregroundStyle(s.1)
                 }
                 Divider()
                 Text("Notes").font(.footnote).foregroundStyle(.secondary)
-                TextEditor(text: $items[i].notes).frame(height: 80).border(Color.secondary.opacity(0.3))
+                TextEditor(text: $items.element(i).notes).frame(height: 80).border(Color.secondary.opacity(0.3))
             }
             }
             .padding(14)
@@ -12903,12 +13280,19 @@ struct WalletSheet: View {
         }
     }
 
+    @MainActor private func autosaveSoon() async {
+        guard loaded else { return }
+        try? await Task.sleep(nanoseconds: 1_500_000_000)
+        if Task.isCancelled { return }
+        if dirty { save() } else if edited && !UnsavedSheets.shared.isEmpty { onSave(items, reminders, []) }
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             HStack {
                 Text("Wallet").font(.headline)
-                if dirty { Text("unsaved changes").font(.caption).foregroundStyle(.orange) }
-                else if let message { Text(message).font(.caption).foregroundStyle(.secondary) }
+                SaveTick(dirty: dirty)
+                if let message { Text(message).font(.caption).foregroundStyle(.secondary) }
                 Spacer()
                 Menu {
                     ForEach(WalletItem.kinds, id: \.self) { kind in
@@ -12916,8 +13300,6 @@ struct WalletSheet: View {
                     }
                 } label: { Label("Add", systemImage: "plus") }
                     .fixedSize()
-                Button("Save", action: save).keyboardShortcut("s", modifiers: .command).disabled(!dirty)
-                Button("Done") { save(); onClose() }.keyboardShortcut(.defaultAction)
             }
             .padding(12)
             Divider()
@@ -12937,13 +13319,13 @@ struct WalletSheet: View {
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                     }
                 }
-                .frame(minWidth: 700)
+                .frame(minWidth: 520)
             }
             Divider()
             Text("Everything here is encrypted inside the vault, photos included. Mizzle shows what is due when you unlock, never while the vault is locked.")
                 .font(.footnote).foregroundStyle(.secondary).padding(8)
         }
-        .frame(width: 1120, height: 700)
+        .frame(minWidth: 640, maxWidth: .infinity, minHeight: 480, maxHeight: .infinity)
         .onAppear {
             guard !loaded else { return }
             loaded = true
@@ -12951,11 +13333,17 @@ struct WalletSheet: View {
             savedReminders = reminders
             selection = items.sorted { ($0.expiry ?? .distantFuture) < ($1.expiry ?? .distantFuture) }.first.map { .item($0.id) } ?? .reminders
         }
+        // Held until saved, so an automatic lock doesn't lose what was just typed.
+        .onChange(of: items) { _ in holdChanges() }
+        .onChange(of: reminders) { _ in holdChanges() }
         .onChange(of: selection) { _ in
             reveal = false
             save()
         }
         .onDisappear { save() }
+        // Autosave: a moment after the last change.
+        .task(id: items) { await autosaveSoon() }
+        .task(id: reminders) { await autosaveSoon() }
     }
 }
 
@@ -13047,10 +13435,6 @@ struct AboutSheet: View {
     var storagePath: String
     var onClose: () -> Void
 
-    private var version: String {
-        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "—"
-    }
-
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack {
@@ -13058,6 +13442,25 @@ struct AboutSheet: View {
                 Spacer()
                 Button("Done", action: onClose).keyboardShortcut(.defaultAction)
             }
+            AboutContent(cipherLabel: cipherLabel, storagePath: storagePath)
+        }
+        .padding(20)
+        .frame(width: 460)
+    }
+}
+
+/// What About Mizzle shows: the version, a line about Mizzle, and this vault's encryption and location.
+/// Used by the About window and by the About tab in Settings.
+struct AboutContent: View {
+    var cipherLabel: String
+    var storagePath: String
+
+    private var version: String {
+        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "\u{2014}"
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 12) {
                 Image(systemName: "lock.shield.fill")
                     .font(.system(size: 36)).foregroundStyle(.secondary)
@@ -13087,10 +13490,7 @@ struct AboutSheet: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
-            Spacer(minLength: 0)
         }
-        .padding(20)
-        .frame(width: 460)
     }
 }
 
@@ -13105,7 +13505,10 @@ struct SettingsSheet: View {
     var readOnlyOn: Bool = false
     var onSetReadOnly: (Bool, @escaping (String?) -> Void) -> Void = { _, done in done(nil) }
     var cipherLabel: String = "AES-256-GCM"
+    var storagePath: String = ""
     var onClose: () -> Void
+    var onBackups: () -> Void = {}
+    @ViewState private var tab = 0
     @ViewState private var readOnlyMessage: String?
 
     @ViewState private var decoyPassword = ""
@@ -13139,8 +13542,60 @@ struct SettingsSheet: View {
                 Spacer()
                 Button("Done", action: onClose).keyboardShortcut(.defaultAction)
             }
+            Picker("", selection: $tab) {
+                Text("Security").tag(0)
+                Text("Locking").tag(1)
+                Text("Backups").tag(2)
+                Text("Appearance").tag(3)
+                Text("About").tag(4)
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
             ScrollView {
-            VStack(alignment: .leading, spacing: 12) {
+                VStack(alignment: .leading, spacing: 12) {
+                    tabContent
+                }
+                .padding(.trailing, 8)
+            }
+        }
+        .padding(16)
+        .frame(width: 600)
+        .frame(minHeight: 360, idealHeight: 700, maxHeight: 720)
+    }
+
+    @ViewBuilder private var tabContent: some View {
+        switch tab {
+        case 0:
+            vaultBox
+            privacyBox
+            decoyBox
+        case 1:
+            lockingBox
+        case 2:
+            backupsBox
+        case 3:
+            textBox
+            searchBox
+            menuBarBox
+        default:
+            AboutContent(cipherLabel: cipherLabel, storagePath: storagePath)
+                .padding(.top, 4)
+        }
+    }
+
+    private var backupsBox: some View {
+        GroupBox("Backups") {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Choose a backup folder, how often to back up, and restore or check earlier backups.")
+                    .font(.footnote).foregroundStyle(.secondary)
+                Button("Backups and restore\u{2026}", action: onBackups)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(6)
+        }
+    }
+
+    @ViewBuilder private var vaultBox: some View {
             GroupBox("This vault") {
                 HStack {
                     Text("Encryption")
@@ -13149,6 +13604,9 @@ struct SettingsSheet: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
+    }
+
+    @ViewBuilder private var lockingBox: some View {
             GroupBox("Locking and shortcuts") {
                 VStack(alignment: .leading, spacing: 8) {
                     HStack {
@@ -13163,7 +13621,7 @@ struct SettingsSheet: View {
                     Toggle("Also lock on sleep or screen lock", isOn: $lockOnSleep)
                     Divider()
                     Toggle("Quick-lock shortcut \(QuickLockHotKey.label) (works from any app)", isOn: $quickLockHotKey)
-                        .help("Press \(QuickLockHotKey.label) in any app to lock Mizzle at once. Unsaved edits are discarded, as with auto-lock.")
+                        .help("Press \(QuickLockHotKey.label) in any app to lock Mizzle at once. Unsaved edits are saved first, as with auto-lock.")
                     Toggle("Quick-note shortcut \(QuickCaptureHotKey.label) (works from any app, even while locked)", isOn: $quickCaptureHotKey)
                         .help("Press \(QuickCaptureHotKey.label) to jot a note without unlocking. It is encrypted and moves into Notes the next time you unlock.")
                     Toggle("Close-all-vaults shortcut \(Moffer.CloseAllHotKey.label) (works from any app)", isOn: $closeAllVaultsHotKey)
@@ -13175,6 +13633,9 @@ struct SettingsSheet: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(6)
             }
+    }
+
+    @ViewBuilder private var privacyBox: some View {
             GroupBox("Privacy") {
                 VStack(alignment: .leading, spacing: 8) {
                     HStack {
@@ -13200,6 +13661,9 @@ struct SettingsSheet: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(6)
             }
+    }
+
+    @ViewBuilder private var readOnlyBox: some View {
             if readOnlyAvailable {
                 GroupBox("Read-only access") {
                     VStack(alignment: .leading, spacing: 8) {
@@ -13217,6 +13681,9 @@ struct SettingsSheet: View {
                     .padding(6)
                 }
             }
+    }
+
+    @ViewBuilder private var decoyBox: some View {
             if decoyAvailable {
                 GroupBox("Decoy vault") {
                     VStack(alignment: .leading, spacing: 8) {
@@ -13279,6 +13746,9 @@ struct SettingsSheet: View {
                     .padding(6)
                 }
             }
+    }
+
+    @ViewBuilder private var searchBox: some View {
             GroupBox("Search") {
                 VStack(alignment: .leading, spacing: 8) {
                     Toggle("Search text inside pictures (OCR, done on this Mac)", isOn: $ocrImages)
@@ -13288,6 +13758,9 @@ struct SettingsSheet: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(6)
             }
+    }
+
+    @ViewBuilder private var textBox: some View {
             GroupBox("Text") {
                 VStack(alignment: .leading, spacing: 8) {
                     HStack {
@@ -13300,6 +13773,9 @@ struct SettingsSheet: View {
                 }
                 .padding(6)
             }
+    }
+
+    @ViewBuilder private var menuBarBox: some View {
             GroupBox("Menu bar") {
                 VStack(alignment: .leading, spacing: 8) {
                     Toggle("Show the Mizzle icon in the menu bar", isOn: $showMenuBarIcon)
@@ -13317,18 +13793,84 @@ struct SettingsSheet: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(6)
             }
-            }
-            .padding(.trailing, 8)
-            }
-        }
-        .padding(16)
-        .frame(width: 520)
-        .frame(minHeight: 320, idealHeight: 640, maxHeight: 640)
     }
 }
 
 /// Lets the app delegate and the window ask the main screen whether edits are open but not saved,
 /// and ask it to save them. ContentView fills in the two closures when it appears.
+/// Changes made in Contacts, Vehicles, Wallet, Bookmarks and the Journal that are not on disk yet. They wait here
+/// while another save runs, and locking writes them first.
+final class UnsavedSheets: ObservableObject {
+    static let shared = UnsavedSheets()
+    @Published private var changes: [String: (version: Int, apply: (inout VaultContent) -> Void)] = [:]
+    private var counter = 0
+    /// Wallet pictures to delete once the wallet without them has been saved.
+    var removedImages: [UUID] = []
+    var retryScheduled = false
+
+    var isEmpty: Bool { changes.isEmpty }
+
+    func note(_ key: String, _ apply: @escaping (inout VaultContent) -> Void) {
+        counter += 1
+        changes[key] = (counter, apply)
+    }
+
+    func remove(_ key: String) { changes[key] = nil }
+
+    /// Applies every waiting change and returns which versions were applied.
+    func apply(to content: inout VaultContent) -> [String: Int] {
+        var applied: [String: Int] = [:]
+        // Sorted, so the journal list ("journal") goes in before the entry being typed ("journalDraft").
+        for key in changes.keys.sorted() {
+            guard let change = changes[key] else { continue }
+            change.apply(&content)
+            applied[key] = change.version
+        }
+        return applied
+    }
+
+    /// Forgets the changes that were saved. Anything changed again since then stays.
+    func clear(_ saved: [String: Int]) {
+        for (key, version) in saved where changes[key]?.version == version { changes[key] = nil }
+    }
+
+    func reset() {
+        changes = [:]
+        removedImages = []
+    }
+}
+
+extension Binding {
+    /// A binding to one item of a list that follows the item by its id, so deleting it (or one before it) while a
+    /// text field is still attached can't crash or write into the wrong item.
+    func element<Item: Identifiable>(_ index: Int) -> Binding<Item> where Value == [Item] {
+        let fallback = wrappedValue[index]
+        let id = fallback.id
+        return Binding<Item>(
+            get: { wrappedValue.first { $0.id == id } ?? fallback },
+            set: { new in
+                if let i = wrappedValue.firstIndex(where: { $0.id == id }) { wrappedValue[i] = new }
+            })
+    }
+}
+
+/// "Saved" or "Saving…" beside a tool's title. "Saved" only shows once nothing is waiting to reach the disk.
+struct SaveTick: View {
+    var dirty: Bool
+    var usesQueue = true
+    @ObservedObject private var queue = UnsavedSheets.shared
+
+    var body: some View {
+        if ReadOnlyMode.isOn && (dirty || (usesQueue && !queue.isEmpty)) {
+            Text("Read-only: not saved").font(.caption).foregroundStyle(.orange)
+        } else if dirty || (usesQueue && !queue.isEmpty) {
+            Text("Saving\u{2026}").font(.caption).foregroundStyle(.orange)
+        } else {
+            Label("Saved", systemImage: "checkmark.circle.fill").font(.caption).foregroundStyle(.green)
+        }
+    }
+}
+
 final class UnsavedGate {
     static let shared = UnsavedGate()
     enum Choice { case save, discard, cancel }
@@ -13451,6 +13993,7 @@ struct ContentView: View {
     @ViewState private var tracker = ActivityTracker()
     // Second-password support
     @ViewState private var useTwoPasswords = false             // the checkbox on the setup / change screens
+    @ViewState private var readOnlyChoice = false              // "open read-only with the second password alone", change screen
     @ViewState private var secondPassword = ""
     @ViewState private var confirmSecondPassword = ""
     @ViewState private var sessionSecond: String?              // kept in memory only while unlocked
@@ -13475,7 +14018,7 @@ struct ContentView: View {
     @ViewState private var clipHistory: [ClipEntry] = []       // last copies made with Copy / ⌥C; never written to disk
     @ViewState private var pinsDirty = false                   // pinned items changed and are not yet saved to the vault
     @ViewState private var pinSaveTask: Task<Void, Never>?
-    @ViewState private var showClipPanel = false               // the clipboard panel at the top right
+    @ViewState private var showClipPanel = false               // the clipboard panel, bottom right
     @ViewState private var dropTarget: Int?                    // the store button a drag is currently hovering over
     @ViewState private var showRename = false
     @ViewState private var renameIndex = 0
@@ -13485,7 +14028,8 @@ struct ContentView: View {
     @ViewState private var showDuplicateConfirm = false
     @ViewState private var duplicateTarget: Int?               // the store a duplicate is waiting to be written into
     @ViewState private var isSaving = false
-    @ViewState private var queuedNotes: [NoteItem]?             // the newest notes, waiting for a save in progress to finish
+    @ViewState private var lockWaiting = false                  // a lock was asked for and waits for the running save
+    @ViewState private var queuedNotes: NotesChange?             // the newest notes, waiting for a save in progress to finish
     @ViewState private var exportSheet: ExportSheet?            // encrypted-export password prompt / viewer
     @ViewState private var showPasswords = false                // the Passwords page is open instead of a store
     @ViewState private var passwordsEditing = false
@@ -13495,6 +14039,7 @@ struct ContentView: View {
     @ViewState private var thumbs = ThumbnailCache()
     // Tools, conflicts and security extras
     @ViewState private var toolSheet: ToolSheet?
+    @ViewState private var activeTool: ToolSheet?       // the tool shown in the main window, beside the rail
     @ViewState private var pendingConflict: PendingSave?        // a save held back because the file changed on disk
     @ViewState private var unlockWarning: String?               // "N failed attempts since the last unlock"
     @ViewState private var biometricEnabled = false
@@ -13514,6 +14059,7 @@ struct ContentView: View {
     @ViewState private var showRemoveStoreConfirm = false
     @AppStorage("storeSidebarWidth") private var storeSidebarWidth = 170.0
     @AppStorage("entrySidebarWidth") private var entrySidebarWidth = 150.0
+    @AppStorage("showEntrySidebar") private var showEntrySidebar = true
     @ViewState private var entryDropTarget: Int? = nil
     @ViewState private var showFavourites = false
     @ViewState private var selectedEntry = -1      // -1 = the store's Summary; 0... = an entry
@@ -13541,7 +14087,7 @@ struct ContentView: View {
             switch mode {
             case .setup: setupView
             case .locked: lockedView
-            case .unlocked: unlockedView
+            case .unlocked: workspace
             case .changePassword: changePasswordView
             }
         }
@@ -13584,12 +14130,13 @@ struct ContentView: View {
             } else if mode == .locked {
                 wasLocked = true
             }
+            if mode != .unlocked { activeTool = nil }
             if mode != .unlocked { showPasswords = false; passwordsEditing = false; passwordsDraft = "" }
         }
         .onChange(of: selectedTab) { _ in if !passwordsEditing { showPasswords = false } }
         .background(WindowConfigurator(hideFromCapture: hideFromCapture, onWindow: { tracker.window = $0; PreviewWindowController.shared.trueMainWindow = $0; installCloseGuard($0); MainWindowSizer.sizeOnce($0) }))
         .overlay {
-            if isCovered && coverWhenInactive && mode != .setup && mode != .locked { coverView }
+            if (lockWaiting || (isCovered && coverWhenInactive)) && mode != .setup && mode != .locked { coverView }
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in
             isCovered = true
@@ -13983,6 +14530,146 @@ struct ContentView: View {
 
     // Unlocked: ten stores, each shown (or edited)
 
+    /// The unlocked window: the tool rail on the left, then the stores or the chosen tool. The stores stay alive
+    /// underneath a tool, so anything half typed there is still there when you come back.
+    private var workspace: some View {
+        HStack(spacing: 0) {
+            toolRail
+            Divider()
+            ZStack {
+                unlockedView
+                    .opacity(activeTool == nil ? 1 : 0)
+                    .disabled(activeTool != nil)
+                    .allowsHitTesting(activeTool == nil)
+                    .accessibilityHidden(activeTool != nil)
+                if let tool = activeTool {
+                    toolPane(tool)
+                }
+            }
+        }
+            // The clipboard panel opens beside its button and stays open until that button is clicked again.
+            .overlay(alignment: .bottomTrailing) {
+                if showClipPanel && !clipHistory.isEmpty && activeTool == nil {
+                    clipboardPanel
+                        .padding(.trailing, 16)
+                        .padding(.bottom, 56)
+                }
+            }
+            .alert("The vault file changed on disk", isPresented: Binding(
+                    get: { pendingConflict != nil }, set: { if !$0 { pendingConflict = nil } })) {
+                    Button("Overwrite with my version", role: .destructive) {
+                        if let pending = pendingConflict {
+                            pendingConflict = nil
+                            persist(pending.content, force: true, then: pending.onSuccess)
+                        }
+                    }
+                    Button("Cancel", role: .cancel) {
+                        pendingConflict?.onFailure?()
+                        pendingConflict = nil
+                    }
+                } message: {
+                    Text("Something else changed the vault file after Mizzle opened it (for example a cloud sync or another Mac). If you overwrite it, the other version is kept next to the vault file, in a file ending in \".conflict-\" and the date. Cancel keeps your changes on screen; export them or lock and unlock to load the other version.")
+                }
+    }
+
+    private var toolRail: some View {
+        VStack(spacing: 6) {
+            railButton("Stores", "square.stack", nil)
+            railButton("Notes", "note.text", .notes)
+            railButton("Journal", "book", .journal)
+            railButton("Photos", "photo.on.rectangle", .photos)
+            railButton("Contacts", "person.2", .contacts)
+            railButton("Wallet", "creditcard", .wallet)
+            railButton("Vehicles", "car", .vehicles)
+            railButton("Bookmarks", "bookmark", .bookmarks)
+            Spacer()
+            Button { lockAskingFirst(reason: nil) } label: {
+                VStack(spacing: 4) {
+                    Image(systemName: "lock").font(.title3)
+                    Text("Lock").font(.caption)
+                }
+                .frame(width: 66, height: 48)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(8)
+        .frame(width: 84)
+    }
+
+    private func railButton(_ title: String, _ symbol: String, _ tool: ToolSheet?) -> some View {
+        let chosen = activeTool?.id == tool?.id
+        return Button {
+            if case .photos? = tool { photosButtonAction() }      // may move old photos over first
+            else if let tool { showTool(tool) } else { closeTool() }
+        } label: {
+            VStack(spacing: 4) {
+                Image(systemName: symbol).font(.title3)
+                Text(title).font(.caption)
+            }
+            .frame(width: 66, height: 48)
+            .background(RoundedRectangle(cornerRadius: 8).fill(Color.accentColor.opacity(chosen ? 0.2 : 0)))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        // As in 1.0: while a store is being edited, the tools wait until it is saved or cancelled.
+        .disabled(tool != nil && isEditing)
+        .help(tool != nil && isEditing ? "Save or cancel the store you are editing first" : title)
+    }
+
+    private func toolPane(_ tool: ToolSheet) -> some View {
+        VStack(spacing: 0) {
+            if let errorMessage, tool.id != "photos" {      // the gallery has its own status line
+                Text(errorMessage).font(.callout).foregroundStyle(.red).padding(6)
+            }
+            if let infoMessage, tool.id != "photos" {
+                Text(infoMessage).font(.callout).foregroundStyle(.secondary).padding(6)
+            }
+            toolSheetView(tool)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .background(Color(nsColor: .windowBackgroundColor))
+        .id(tool.id)
+    }
+
+    private func showTool(_ tool: ToolSheet) {
+        guard mode == .unlocked, !isEditing else { return }
+        NSApp.keyWindow?.makeFirstResponder(nil)      // typing must not carry on into the view being covered
+        toolSheet = nil
+        showClipPanel = false
+        activeTool = tool
+    }
+
+    private func closeTool() {
+        NSApp.keyWindow?.makeFirstResponder(nil)
+        toolSheet = nil
+        activeTool = nil
+    }
+
+    /// The entries column shows when it is switched on, and also whenever an entry is open (from search or a
+    /// favourite), so an open entry always has its list beside it.
+    private var entriesVisible: Bool { showEntrySidebar || selectedEntry >= 0 }
+
+    private var entriesToggle: some View {
+        Button {
+            if entriesVisible {
+                showEntrySidebar = false
+                selectedEntry = -1          // back to the store's text
+            } else {
+                showEntrySidebar = true
+            }
+        } label: {
+            Image(systemName: entriesVisible ? "sidebar.right" : "sidebar.left")
+                .padding(.horizontal, 8)
+                .padding(.vertical, 7)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .fixedSize()
+        .disabled(isEditing || passwordsEditing)
+        .help(entriesVisible ? "Hide the entries list" : "Show the entries list (logins with user name, password and notes)")
+    }
+
     private var unlockedView: some View {
         let counts = matchCounts
         return HStack(alignment: .top, spacing: 0) {
@@ -13991,12 +14678,12 @@ struct ContentView: View {
                 HStack(alignment: .top, spacing: 0) {
                     storeSidebar(counts: counts)
                     SidebarResizeHandle(width: $storeSidebarWidth, range: 150...400)
-                    entrySidebar
+                    if entriesVisible { entrySidebar }
                 }
                 .frame(maxHeight: .infinity)
             }
             .fixedSize(horizontal: true, vertical: false)
-            SidebarResizeHandle(width: $entrySidebarWidth, range: 150...400)
+            if entriesVisible { SidebarResizeHandle(width: $entrySidebarWidth, range: 150...400) }
             VStack(alignment: .leading, spacing: 12) {
             if let unlockWarning {
                 HStack {
@@ -14008,18 +14695,6 @@ struct ContentView: View {
                     Button("Dismiss") { self.unlockWarning = nil }
                         .buttonStyle(.link)
                 }
-            }
-
-            HStack {
-                Spacer()
-                bookmarksButton
-                vehiclesButton
-                contactsButton
-                walletButton
-                notesButton
-                journalButton
-                photosButton
-                clipboardPanelButton
             }
 
             if showPasswords {
@@ -14103,21 +14778,6 @@ struct ContentView: View {
                 searchBar(counts: counts)
                 ShortcutHelpButton()
             }
-            .alert("The vault file changed on disk", isPresented: Binding(
-                    get: { pendingConflict != nil }, set: { if !$0 { pendingConflict = nil } })) {
-                    Button("Overwrite with my version", role: .destructive) {
-                        if let pending = pendingConflict {
-                            pendingConflict = nil
-                            persist(pending.content, force: true, then: pending.onSuccess)
-                        }
-                    }
-                    Button("Cancel", role: .cancel) {
-                        pendingConflict?.onFailure?()
-                        pendingConflict = nil
-                    }
-                } message: {
-                    Text("Something else changed the vault file after Mizzle opened it (for example a cloud sync or another Mac). If you overwrite it, the other version is kept next to the vault file, in a file ending in \".conflict-\" and the date. Cancel keeps your changes on screen; export them or lock and unlock to load the other version.")
-                }
             .alert("Remove \(content.names.indices.contains(selectedTab) ? content.names[selectedTab] : "this store")?",
                        isPresented: $showRemoveStoreConfirm) {
                     Button("Remove", role: .destructive, action: removeCurrentStore)
@@ -14130,7 +14790,7 @@ struct ContentView: View {
                     Button("Import", action: commitCSVImport)
                     Button("Cancel", role: .cancel) { pendingCSV = nil }
                 } message: {
-                    Text("\"\(pendingCSVName)\" is not encrypted. After importing, delete that file (and empty the Trash) so the passwords do not stay on disk in plain text.")
+                    Text("\"\(pendingCSVName)\" is not encrypted. After importing, delete that file (and empty the Trash) so the passwords do not stay on disk in plain text.\(pendingCSV?.logins.isEmpty == true ? " The columns were not recognised, so the rows are added as plain, visible text." : "")")
                 }
 
             if isReadOnly {
@@ -14189,18 +14849,7 @@ struct ContentView: View {
                     Button("Edit all stores", action: beginEditingAll)
                         .disabled(showPasswords)
                         .help("Open all stores for editing at once (⇧⌘E)")
-                    Button("Change password") {
-                        if ReadOnlyMode.blocks("changing the password") { return }
-                        errorMessage = nil
-                        useTwoPasswords = sessionSecond != nil
-                        rotateKeys = false
-                        useKeyfile = VaultSession.shared.keyfileHash != nil
-                        pendingKeyfileHash = nil
-                        pendingKeyfileName = ""
-                        currentPasswordInput = sessionPassword
-                        currentSecondInput = sessionSecond ?? ""
-                        mode = .changePassword
-                    }
+                    Button("Change password", action: beginPasswordChange)
                     Menu("File") {
                         Button("Switch file…", action: openExistingFile)
                         Button("Create new file…", action: startNewVault)
@@ -14219,15 +14868,15 @@ struct ContentView: View {
                     Menu("Tools") {
                         Button("Search everything…") { toolSheet = .search }
                             .keyboardShortcut("f", modifiers: [.command, .shift])
+                        Button("Notes…") { showTool(.notes) }
+                        Button("Journal…") { openJournal() }
                         Button("Photos…") { photosButtonAction() }
                             .disabled(isEditing)
-                        Button("Notes…") { toolSheet = .notes }
-                        Button("Journal…") { openJournal() }
+                        Button("Contacts…") { showTool(.contacts) }
+                        Button("Wallet and reminders…") { showTool(.wallet) }
                         Button("Voice memo…") { toolSheet = .voice }
-                        Button("Bookmarks…") { toolSheet = .bookmarks }
-                        Button("Vehicles…") { toolSheet = .vehicles }
-                        Button("Contacts…") { toolSheet = .contacts }
-                        Button("Wallet and reminders…") { toolSheet = .wallet }
+                        Button("Vehicles…") { showTool(.vehicles) }
+                        Button("Bookmarks…") { showTool(.bookmarks) }
                         Button("Password health…") { toolSheet = .health }
                         Button("Activity log…") { toolSheet = .activity }
                         if !VaultSession.shared.decoyMode { Button("Security check…") { toolSheet = .securityCheck } }
@@ -14248,14 +14897,13 @@ struct ContentView: View {
                     }
                     .fixedSize()
                     Button("Settings…") { toolSheet = .settings }
-                    Button("About Mizzle…") { toolSheet = .about }
                     Spacer()
                     Button("Clear memory") {
                         ClipboardGuard.shared.clearAll()
                         clearMemory()
                     }
                     .help("Empties the clipboard and Mizzle's copy history (pinned copies too), so nothing copied, such as a password, is left behind. Your vault is not changed.")
-                    Button("Lock") { lockAskingFirst(reason: nil) }
+                    clipboardPanelButton
                 }
             }
         }
@@ -14263,14 +14911,6 @@ struct ContentView: View {
         .padding()
         .disabled(isSaving)
         .background { shortcutButtons }
-        // The clipboard panel floats at the top right and stays open until the Clipboard button is clicked again.
-        .overlay(alignment: .topTrailing) {
-            if showClipPanel && !clipHistory.isEmpty {
-                clipboardPanel
-                    .padding(.top, 56)
-                    .padding(.trailing, 16)
-            }
-        }
         .alert("Discard changes to all stores?", isPresented: $showDiscardAllConfirm) {
             Button("Discard", role: .destructive, action: endEditing)
             Button("Keep editing", role: .cancel) {}
@@ -14654,9 +15294,10 @@ struct ContentView: View {
                 Button { addStore() } label: {
                     Label("Add store", systemImage: "plus")
                         .lineLimit(1)
-                        .fixedSize(horizontal: true, vertical: false)
+                        .minimumScaleFactor(0.8)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 12)
+                        .padding(.leading, 10)
+                        .padding(.trailing, 4)
                         .padding(.vertical, 7)
                         .contentShape(Rectangle())
                 }
@@ -14667,13 +15308,15 @@ struct ContentView: View {
                     showRemoveStoreConfirm = true
                 } label: {
                     Image(systemName: "minus")
-                        .padding(.horizontal, 12)
+                        .padding(.horizontal, 8)
                         .padding(.vertical, 7)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .fixedSize()
                 .disabled(isEditing || content.storeCount <= 1)
                 .help("Remove the selected store")
+                entriesToggle
             }
         }
         .frame(width: CGFloat(min(max(storeSidebarWidth, 150), 400)))
@@ -14868,16 +15511,42 @@ struct ContentView: View {
         }
     }
 
-    /// Called as the vault locks: writes any pin change that has not reached the disk yet.
-    private func savePinsBeforeLock() {
+    /// Called as the vault locks: writes any pin change, and any text in the Notes window, that has not reached the
+    /// disk yet. Returns false only if notes could not be saved.
+    private func saveLastChangesBeforeLock() -> Bool {
         pinSaveTask?.cancel()
         pinSaveTask = nil
-        if pinsDirty, mode == .unlocked {
-            var updated = content
-            updated.pinnedClips = currentPins()
-            try? Vault.save(content: updated, password: sessionPassword, second: sessionSecond)
+        let pinsWaiting = pinsDirty
+        let notesWaiting = UnsavedNotes.shared.waiting ?? queuedNotes
+        let sheetsWaiting = !UnsavedSheets.shared.isEmpty
+        guard mode == .unlocked, !VaultSession.shared.readOnly, pinsWaiting || notesWaiting != nil || sheetsWaiting else {
+            pinsDirty = false
+            UnsavedNotes.shared.waiting = nil
+            queuedNotes = nil
+            return true
         }
-        pinsDirty = false
+        var updated = content
+        if pinsWaiting { updated.pinnedClips = currentPins() }
+        if let notesWaiting { updated.notes = notesWaiting.merged(into: content.notes) }
+        _ = UnsavedSheets.shared.apply(to: &updated)
+        // The waiting changes are only cleared once they are safely written, so a failed save reports the loss
+        // instead of dropping pinned clips silently.
+        var saved = false
+        do {
+            try Vault.save(content: updated, password: sessionPassword, second: sessionSecond)
+            saved = true
+        } catch VaultError.changedOnDisk where notesWaiting != nil || sheetsWaiting {
+            // Nobody can be asked now. A forced save keeps the other version beside the vault ("...conflict-<date>").
+            saved = (try? Vault.save(content: updated, password: sessionPassword, second: sessionSecond, force: true)) != nil
+        } catch {
+            saved = false
+        }
+        if saved {
+            pinsDirty = false
+            UnsavedNotes.shared.waiting = nil
+            queuedNotes = nil
+        }
+        return saved
     }
 
     /// Copies just the text that is selected in the store view, by sending the standard Copy command to
@@ -15061,7 +15730,7 @@ struct ContentView: View {
     }
 
     private var vehiclesButton: some View {
-        Button { toolSheet = .vehicles } label: {
+        Button { showTool(.vehicles) } label: {
             Label("Vehicles", systemImage: "car")
                 .font(.body)
         }
@@ -15070,7 +15739,7 @@ struct ContentView: View {
     }
 
     private var contactsButton: some View {
-        Button { toolSheet = .contacts } label: {
+        Button { showTool(.contacts) } label: {
             Label("Contacts", systemImage: "person.2")
                 .font(.body)
         }
@@ -15079,7 +15748,7 @@ struct ContentView: View {
     }
 
     private var walletButton: some View {
-        Button { toolSheet = .wallet } label: {
+        Button { showTool(.wallet) } label: {
             Label("Wallet", systemImage: "creditcard")
                 .font(.body)
         }
@@ -15088,7 +15757,7 @@ struct ContentView: View {
     }
 
     private var notesButton: some View {
-        Button { toolSheet = .notes } label: {
+        Button { showTool(.notes) } label: {
             Label("Notes", systemImage: "note.text")
                 .font(.body)
         }
@@ -15110,7 +15779,6 @@ struct ContentView: View {
         Button { showClipPanel.toggle() } label: {
             Label(clipHistory.isEmpty ? "Clipboard" : "Clipboard (\(clipHistory.count))",
                   systemImage: "clock.arrow.circlepath")
-                .font(.body)
         }
         .disabled(clipHistory.isEmpty)
         .help("Your recent copies. Pin the ones you need to keep at the top. Click one to put it back on the clipboard (⌥⌘1 to ⌥⌘9, and ⌥⌘0 for the tenth).")
@@ -15867,6 +16535,14 @@ struct ContentView: View {
                 SecureField("Repeat the new second password", text: $confirmNewSecondPassword)
                     .textFieldStyle(.roundedBorder)
                     .onSubmit(changePassword)
+                if !VaultSession.shared.decoyMode {
+                    Toggle("Open read-only with the second password alone", isOn: $readOnlyChoice)
+                        .toggleStyle(.checkbox)
+                    Text("Leave the first password blank and type only the second password to look at everything without being able to change, copy, export or back up anything. Anyone who learns the second password can read the vault, so make it a strong one.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
 
             Toggle("Require a keyfile to unlock", isOn: $useKeyfile)
@@ -16297,6 +16973,21 @@ struct ContentView: View {
         window.delegate = g
     }
 
+    private func beginPasswordChange() {
+        if ReadOnlyMode.blocks("changing the password") { return }
+        closeTool()
+        errorMessage = nil
+        useTwoPasswords = sessionSecond != nil
+        readOnlyChoice = content.readOnlyAccess
+        rotateKeys = false
+        useKeyfile = VaultSession.shared.keyfileHash != nil
+        pendingKeyfileHash = nil
+        pendingKeyfileName = ""
+        currentPasswordInput = sessionPassword
+        currentSecondInput = sessionSecond ?? ""
+        mode = .changePassword
+    }
+
     private func changePassword() {
         guard newPassword == confirmNewPassword else {
             errorMessage = "The new passwords don't match."
@@ -16331,6 +17022,9 @@ struct ContentView: View {
             return
         }
         VaultSession.shared.keyfileHash = newKeyfile
+        // Read-only access needs a second password. In a decoy vault it is left as it is.
+        let previousReadOnly = content.readOnlyAccess
+        content.readOnlyAccess = VaultSession.shared.decoyMode ? previousReadOnly : (newSecond != nil && readOnlyChoice)
         // Full re-encryption (new keys for everything) runs in the background.
         if rotateKeys {
             runReencrypt(password: newPassword, second: newSecond, then: {
@@ -16342,6 +17036,7 @@ struct ContentView: View {
                 mode = .unlocked
             }, onFailure: {
                 VaultSession.shared.keyfileHash = previousKeyfile
+                content.readOnlyAccess = previousReadOnly
             })
             return
         }
@@ -16357,6 +17052,7 @@ struct ContentView: View {
             mode = .unlocked
         } catch {
             VaultSession.shared.keyfileHash = previousKeyfile
+            content.readOnlyAccess = previousReadOnly
             errorMessage = Vault.missingDriveMessage ?? "Could not save: \(error.localizedDescription)"
         }
     }
@@ -16534,8 +17230,11 @@ struct ContentView: View {
         toolSheet = nil
         pinSaveTask?.cancel()
         pinsDirty = false
+        UnsavedNotes.shared.waiting = nil
+        queuedNotes = nil
+        UnsavedSheets.shared.reset()      // nothing from before the restore may be written over it
         if mode == .unlocked || mode == .changePassword {
-            lock(reason: "Restored from a backup. Unlock with the password that belongs to that backup.")
+            lockNow(reason: "Restored from a backup. Unlock with the password that belongs to that backup.")
         } else {
             infoMessage = "Restored from a backup. Unlock with the password that belongs to that backup."
             mode = Vault.exists ? .locked : .setup
@@ -16610,43 +17309,45 @@ struct ContentView: View {
     }
 
     /// Saves the contacts list. Waits if a save is running.
-    private func saveContacts(_ items: [ContactItem], attempt: Int = 0) {
+    private func saveContacts(_ items: [ContactItem]) {
         guard mode == .unlocked else { return }
-        if isSaving {
-            if attempt < 10 {
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { saveContacts(items, attempt: attempt + 1) }
-            }
-            return
-        }
-        var updated = content
-        updated.contacts = items
-        persist(updated, history: false)
+        UnsavedSheets.shared.note("contacts") { $0.contacts = items }
+        flushSheetChanges()
     }
 
-    private func saveBookmarks(_ items: [BookmarkItem], attempt: Int = 0) {
+    private func saveBookmarks(_ items: [BookmarkItem]) {
         guard mode == .unlocked else { return }
-        if isSaving {
-            if attempt < 10 {
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { saveBookmarks(items, attempt: attempt + 1) }
-            }
-            return
-        }
-        var updated = content
-        updated.bookmarks = items
-        persist(updated, history: false)
+        UnsavedSheets.shared.note("bookmarks") { $0.bookmarks = items }
+        flushSheetChanges()
     }
 
-    private func saveVehicles(_ items: [VehicleItem], attempt: Int = 0) {
+    private func saveVehicles(_ items: [VehicleItem]) {
         guard mode == .unlocked else { return }
+        UnsavedSheets.shared.note("vehicles") { $0.vehicles = items }
+        flushSheetChanges()
+    }
+
+    /// Writes the waiting sheet changes. If a save is running it tries again shortly, for as long as it takes.
+    private func flushSheetChanges() {
+        let waiting = UnsavedSheets.shared
+        guard mode == .unlocked, !waiting.isEmpty else { return }
         if isSaving {
-            if attempt < 10 {
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { saveVehicles(items, attempt: attempt + 1) }
+            guard !waiting.retryScheduled else { return }
+            waiting.retryScheduled = true
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+                waiting.retryScheduled = false
+                flushSheetChanges()
             }
             return
         }
         var updated = content
-        updated.vehicles = items
-        persist(updated, history: false)
+        let applied = waiting.apply(to: &updated)
+        let removed = waiting.removedImages
+        persist(updated, history: false) {
+            waiting.clear(applied)
+            removed.forEach { Vault.deleteBlob(id: $0) }
+            waiting.removedImages.removeAll { removed.contains($0) }
+        }
     }
 
     /// Adds files for a vehicle: they go into the chosen store like any attachment, then `done` gets their ids.
@@ -16683,20 +17384,11 @@ struct ContentView: View {
     }
 
     /// Saves the wallet, then deletes the encrypted files of pictures that were removed. Waits if a save is running.
-    private func saveWallet(_ items: [WalletItem], _ reminders: [ReminderItem], _ removed: [UUID], attempt: Int = 0) {
+    private func saveWallet(_ items: [WalletItem], _ reminders: [ReminderItem], _ removed: [UUID]) {
         guard mode == .unlocked else { return }
-        if isSaving {
-            if attempt < 10 {
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { saveWallet(items, reminders, removed, attempt: attempt + 1) }
-            }
-            return
-        }
-        var updated = content
-        updated.wallet = items
-        updated.reminders = reminders
-        persist(updated, history: false) {
-            removed.forEach { Vault.deleteBlob(id: $0) }
-        }
+        UnsavedSheets.shared.note("wallet") { $0.wallet = items; $0.reminders = reminders }
+        UnsavedSheets.shared.removedImages += removed
+        flushSheetChanges()
     }
 
     /// Adds a line to the activity log (saved with the next save).
@@ -16707,7 +17399,11 @@ struct ContentView: View {
         let defaults = UserDefaults.standard
 
         // Passwords and keys
-        if sessionSecond != nil || content.readOnlyAccess {
+        if content.readOnlyAccess {
+            // With read-only access on, the second password alone opens the vault (for looking only).
+            out.append(Item(status: .warn, title: "Two passwords, but read-only access is on",
+                            detail: "Read-only access lets the second password alone open the vault for looking (copy, export and backup are blocked). Both passwords are still needed to change anything, but the second password on its own can read everything. Turn read-only access off if both passwords must always be needed to open the vault."))
+        } else if sessionSecond != nil {
             out.append(Item(status: .good, title: "Two passwords",
                             detail: "Opening the vault takes both passwords, so one leaked or guessed password is not enough."))
         } else {
@@ -16728,8 +17424,8 @@ struct ContentView: View {
                             detail: "On. The second password alone opens the vault for looking only, with copy, export and backup blocked."))
         } else {
             out.append(Item(status: .off, title: "Read-only access",
-                            detail: sessionSecond != nil ? "Off. You can turn it on in Settings." : "Off. It needs two passwords.",
-                            action: sessionSecond != nil ? .settings : nil, actionLabel: "Settings\u{2026}"))
+                            detail: sessionSecond != nil ? "Off. You can turn it on with Change password." : "Off. It needs two passwords.",
+                            action: sessionSecond != nil ? .changePassword : nil, actionLabel: "Change password\u{2026}"))
         }
         out.append(Item(status: content.decoyOn ? .good : .off, title: "Decoy vault",
                         detail: content.decoyOn ? "A decoy is set, so a different password opens a harmless vault."
@@ -16889,25 +17585,25 @@ struct ContentView: View {
     private func openSearchTarget(_ target: SearchHit.Target) {
         switch target {
         case .store(let i):
-            toolSheet = nil
+            closeTool()
             selectTab(i)
         case .entry(let i, let j):
-            toolSheet = nil
+            closeTool()
             selectTab(i)
             selectedEntry = j
         case .photos:
-            toolSheet = nil
+            closeTool()
             photosButtonAction()
         case .wallet:
-            toolSheet = .wallet
+            showTool(.wallet)
         case .contacts:
-            toolSheet = .contacts
+            showTool(.contacts)
         case .journal:
             openJournal()
         case .totp:
             toolSheet = .totp
         case .passwords:
-            toolSheet = nil
+            closeTool()
             if !isEditing { showPasswords = true }
         }
     }
@@ -17005,6 +17701,10 @@ struct ContentView: View {
             return
         }
 
+        guard !isSaving else {
+            errorMessage = "Mizzle is still saving. Try again in a moment."
+            return
+        }
         // Clear the currently unlocked vault before changing the global storage location.
         lock()
         Vault.setLocation(url)
@@ -17025,6 +17725,10 @@ struct ContentView: View {
             return
         }
 
+        guard !isSaving else {
+            errorMessage = "Mizzle is still saving. Try again in a moment."
+            return
+        }
         // Lock and clear the old vault before changing the path used by all save/attachment operations.
         lock()
         Vault.setLocation(url)
@@ -17058,14 +17762,45 @@ struct ContentView: View {
         }
     }
 
-    /// Locks the vault and wipes everything sensitive from memory-backed state.
-    /// `reason` is shown on the lock screen when the lock was automatic.
+    /// Locks the vault. If a save (or a re-encryption) is running it still needs the vault's session details: the
+    /// keyfile, the cipher, and the decoy and read-only parts of the file. So the window is covered at once and
+    /// everything is wiped the moment that work ends. Wiping earlier could damage the file being written.
     private func lock(reason: String? = nil) {
+        guard isSaving else { lockNow(reason: reason); return }
+        guard !lockWaiting else { return }
+        lockWaiting = true
+        clearClipboardIfOurs()
+        PreviewWindowController.shared.closeAll()
+        VideoWindowController.shared.closeAll()
+        toolSheet = nil
+        activeTool = nil
+        finishWaitingLock(reason: reason)
+    }
+
+    private func finishWaitingLock(reason: String?) {
+        if isSaving {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { finishWaitingLock(reason: reason) }
+            return
+        }
+        lockWaiting = false
+        if mode != .locked && mode != .setup { lockNow(reason: reason) }
+    }
+
+    /// Wipes everything sensitive from memory-backed state. Only call this while nothing is being saved.
+    /// `reason` is shown on the lock screen when the lock was automatic.
+    private func lockNow(reason: String? = nil) {
         Moffer.Runtime.mizzleLocked()         // also closes the vaults, if that is switched on in Vault settings
         photoUndo = nil
+        let lastChangesSaved = saveLastChangesBeforeLock()
+        // After the last changes are saved, so the scheduled backup holds them too.
         if BackupManager.isDue() { Task.detached(priority: .utility) { _ = try? BackupManager.run() } }
-        savePinsBeforeLock()
+        // Whatever was not saved must not carry over into the next vault that is opened.
+        UnsavedNotes.shared.waiting = nil
+        queuedNotes = nil
+        pinsDirty = false
+        UnsavedSheets.shared.reset()
         toolSheet = nil
+        activeTool = nil
         pendingConflict = nil
         unlockWarning = nil
         biometricEnabled = false
@@ -17123,6 +17858,9 @@ struct ContentView: View {
         draftEntries = []
         showDiscardAllConfirm = false
         mode = .locked
+        if !lastChangesSaved {
+            errorMessage = "Mizzle locked, but your last changes could not be saved."
+        }
     }
 
     // MARK: - Saving in the background
@@ -17131,7 +17869,8 @@ struct ContentView: View {
     /// a moment). Only once the file is safely written does `content` change and `onSuccess` run.
     /// Saves the notes. If another save is still running, the newest notes wait and are saved as soon as it finishes,
     /// so a quick autosave is never lost.
-    private func saveNotes(_ notes: [NoteItem]) {
+    private func saveNotes(_ notes: NotesChange) {
+        guard mode == .unlocked else { return }      // already locked: `lock` has saved them
         queuedNotes = notes
         flushQueuedNotes()
     }
@@ -17144,7 +17883,7 @@ struct ContentView: View {
         }
         queuedNotes = nil
         var updated = content
-        updated.notes = notes
+        updated.notes = notes.merged(into: content.notes)
         persist(updated, history: false)
     }
 
@@ -17163,16 +17902,18 @@ struct ContentView: View {
             portraitSource: content.journalPortraitSource,
             portraitCrop: content.journalPortraitCrop,
             onSavePortrait: { data, source, crop in
-                var updated = content
-                updated.journalPortrait = data
-                updated.journalPortraitSource = source
-                updated.journalPortraitCrop = crop
-                persist(updated, history: false)
+                guard mode == .unlocked else { return }
+                UnsavedSheets.shared.note("journalPortrait") {
+                    $0.journalPortrait = data
+                    $0.journalPortraitSource = source
+                    $0.journalPortraitCrop = crop
+                }
+                flushSheetChanges()
             },
             onSave: { entries in
-                var updated = content
-                updated.journal = entries
-                persist(updated, history: false)
+                guard mode == .unlocked else { return }
+                UnsavedSheets.shared.note("journal") { $0.journal = entries }
+                flushSheetChanges()
             },
             onOpenAttachment: { openJournalAttachment($0) },
             onOpenPhoto: { openPhotoViewer($0, in: $1) },
@@ -17181,12 +17922,12 @@ struct ContentView: View {
                 bringMainWindowForward()
                 switch nav {
                 case .store(let i):
-                    toolSheet = nil
+                    closeTool()
                     if content.names.indices.contains(i) { selectTab(i) }
                 case .wallet:
-                    toolSheet = .wallet
+                    showTool(.wallet)
                 case .photos:
-                    toolSheet = nil
+                    closeTool()
                     photosButtonAction()
                 }
             },
@@ -17200,7 +17941,7 @@ struct ContentView: View {
     }
 
     private func openJournal() {
-        JournalWindow.shared.show(makeJournalSheet { JournalWindow.shared.close() })
+        showTool(.journal)
     }
 
     /// Changes when something the journal lists (photos, wallet items, attachments) is added or removed.
@@ -17957,7 +18698,7 @@ struct ContentView: View {
             Rectangle().fill(Color(nsColor: .windowBackgroundColor))
             VStack(spacing: 8) {
                 Image(systemName: "lock.fill").font(.system(size: 36))
-                Text("Mizzle is in the background").font(.headline)
+                Text(lockWaiting ? "Locking as soon as the save finishes\u{2026}" : "Mizzle is in the background").font(.headline)
             }
             .foregroundStyle(.secondary)
         }
@@ -18029,18 +18770,18 @@ struct ContentView: View {
                 importImages: { urls, done in importWalletImages(urls, done: done) },
                 onOpenImage: { openPhotoViewer($0, in: $1) },
                 onSave: { items, reminders, removed in saveWallet(items, reminders, removed) },
-                onClose: { toolSheet = nil })
+                onClose: { closeTool() })
         case .contacts:
             ContactsSheet(
                 items: content.contacts,
                 onSave: { saveContacts($0) },
-                onClose: { toolSheet = nil })
+                onClose: { closeTool() })
         case .bookmarks:
             BookmarksSheet(
                 items: content.bookmarks,
                 onSave: { saveBookmarks($0) },
                 onOpen: { url in NSWorkspace.shared.open(url) },
-                onClose: { toolSheet = nil })
+                onClose: { closeTool() })
         case .vehicles:
             VehiclesSheet(
                 items: content.vehicles,
@@ -18052,7 +18793,7 @@ struct ContentView: View {
                 onSave: { saveVehicles($0) },
                 onAddFiles: { store, done in addVehicleFiles(store: store, done: done) },
                 onOpen: { openPreview($0) },
-                onClose: { toolSheet = nil })
+                onClose: { closeTool() })
         case .activity:
             ActivityLogSheet(
                 events: content.activity,
@@ -18092,7 +18833,7 @@ struct ContentView: View {
         case .viewShare(let package):
             SharedBundleView(package: package, onCopy: { copyLoginField("shared value", $0) }, onClose: { toolSheet = nil })
         case .journal:
-            makeJournalSheet { toolSheet = nil }
+            makeJournalSheet { closeTool() }
         case .voice:
             VoiceMemoSheet(
                 onSave: { wav, name, transcript in
@@ -18107,7 +18848,7 @@ struct ContentView: View {
                 initial: content.notes,
                 onSave: { notes in saveNotes(notes) },
                 onExported: { logActivity("Export", $0) },
-                onClose: { toolSheet = nil })
+                onClose: { closeTool() })
         case .securityCheck:
             SecurityCheckSheet(
                 items: securityItems(),
@@ -18116,6 +18857,7 @@ struct ContentView: View {
                     case .settings: toolSheet = .settings
                     case .backups: if !ReadOnlyMode.blocks("backups") { toolSheet = .backups }
                     case .recoveryKit: if !ReadOnlyMode.blocks("the recovery kit") { toolSheet = .recoveryKit }
+                    case .changePassword: toolSheet = nil; beginPasswordChange()
                     }
                 },
                 onClose: { toolSheet = nil })
@@ -18156,7 +18898,12 @@ struct ContentView: View {
                     }, onFailure: { done("Not saved: " + (errorMessage ?? "unknown reason.")) })
                 },
                 cipherLabel: VaultSession.shared.cipherKind.label,
-                onClose: { toolSheet = nil })
+                storagePath: storagePath,
+                onClose: { toolSheet = nil },
+                onBackups: {
+                    if VaultSession.shared.decoyMode { return }
+                    if !ReadOnlyMode.blocks("backups") { toolSheet = .backups }
+                })
         case .photos:
             PhotoGallerySheet(
                 albums: content.albums,
@@ -18185,7 +18932,7 @@ struct ContentView: View {
                 onSetCover: { setAlbumCover($0, photo: $1) },
                 onMoveAlbum: { moveAlbum($0, by: $1) },
                 onCompare: { PreviewWindowController.shared.showCompare($0, $1, keyData: content.attachmentKey) },
-                onClose: { toolSheet = nil })
+                onClose: { closeTool() })
         }
     }
 
@@ -18194,7 +18941,7 @@ struct ContentView: View {
     private func photosButtonAction() {
         guard mode == .unlocked, !isEditing else { return }
         errorMessage = nil
-        if !isSaving, photosNeedMigration { migratePhotoFiles() } else { toolSheet = .photos }
+        if !isSaving, photosNeedMigration { migratePhotoFiles() } else { showTool(.photos) }
     }
 
     /// Photos added by an earlier build keep their preview inside the vault file and their picture in the
@@ -18244,7 +18991,7 @@ struct ContentView: View {
             }.value
             if mode != .locked, let result { content = result }
             isSaving = false
-            if mode == .unlocked { toolSheet = .photos }
+            if mode == .unlocked { showTool(.photos) }
         }
     }
 
@@ -18573,8 +19320,9 @@ struct ContentView: View {
                         var data = try Vault.readBlob(id: info.id, keyData: keyData)
                         if strip {
                             let cleaned = PhotoMeta.withoutLocation(data)
+                            // A picture whose location can't be removed is left out, never written with its location in it.
+                            if cleaned.failed { kept += 1; continue }
                             data = cleaned.data
-                            if cleaned.failed { kept += 1 }
                         }
                         try data.write(to: destination, options: .atomic)
                         done += 1
@@ -18587,7 +19335,7 @@ struct ContentView: View {
             if mode != .locked {
                 if result.failed.isEmpty {
                     errorMessage = result.keptLocation > 0
-                        ? "Exported \(result.done), but the location could not be removed from \(result.keptLocation) of them."
+                        ? "Exported \(result.done). Left out \(result.keptLocation) whose location could not be removed, so they were not exported."
                         : nil
                     if result.keptLocation == 0 { showNotice("Exported \(result.done) photo\(result.done == 1 ? "" : "s") to \"\(folder.lastPathComponent)\".") }
                 } else {
@@ -18863,11 +19611,11 @@ struct ContentView: View {
     }
 
     private func entryTitle(_ e: LoginDetails, number: Int? = nil) -> String {
-        if !e.title.isEmpty { return e.title }
+        if !e.title.isEmpty && e.title != "New entry" { return e.title }
         if !e.username.isEmpty { return e.username }
         if !e.url.isEmpty { return e.url }
         if let number { return "Entry \(number)" }
-        return "New entry"
+        return "Entry"
     }
 
     /// Changes the list of entries of the selected store and saves it.
@@ -18944,7 +19692,7 @@ struct ContentView: View {
         var out: [(store: Int, index: Int, title: String)] = []
         for (s, list) in content.entries.enumerated() where content.names.indices.contains(s) {
             for (k, e) in list.enumerated() where e.favorite {
-                out.append((s, k, entryTitle(e)))
+                out.append((s, k, entryTitle(e, number: k + 1)))
             }
         }
         return out
@@ -18983,7 +19731,12 @@ struct ContentView: View {
 
     private func addEntry() {
         let newIndex = entryList.count
-        updateEntries({ $0.append(LoginDetails()) }, then: { beginRenameEntry(newIndex) })
+        let taken = Set(entryList.map { $0.title })
+        var number = newIndex + 1
+        while taken.contains("Entry \(number)") { number += 1 }
+        var entry = LoginDetails()
+        entry.title = "Entry \(number)"
+        updateEntries({ $0.append(entry) }, then: { beginRenameEntry(newIndex) })
     }
 
     private func duplicateEntry() {
@@ -19456,7 +20209,7 @@ struct ContentView: View {
         tracker.last = Date()
         let panel = NSOpenPanel()
         panel.title = "Import passwords from a CSV file"
-        panel.message = "Choose the CSV file exported from your password manager. Its entries are added, as text, to the current store."
+        panel.message = "Choose the CSV file exported from your password manager. Its entries are added as logins to the current store."
         panel.canChooseFiles = true
         panel.canChooseDirectories = false
         panel.allowsMultipleSelection = false
@@ -19485,7 +20238,12 @@ struct ContentView: View {
         pendingCSV = nil
         var updated = content
         let store = selectedTab
-        updated.texts[store] = updated.texts[store].isEmpty ? result.text : updated.texts[store] + "\n\n" + result.text
+        // Recognised rows become login entries (password hidden). Rows from an unknown layout stay as text.
+        if !result.text.isEmpty {
+            updated.texts[store] = updated.texts[store].isEmpty ? result.text : updated.texts[store] + "\n\n" + result.text
+        }
+        while updated.entries.count <= store { updated.entries.append([]) }
+        updated.entries[store] += result.logins
         var addedCodes = 0
         for entry in result.totp where !updated.totp.contains(where: { $0.secret == entry.secret }) {
             updated.totp.append(entry)
@@ -19493,7 +20251,11 @@ struct ContentView: View {
         }
         let message = "Imported \(result.count) entr\(result.count == 1 ? "y" : "ies") into \(updated.names[store])"
             + (addedCodes > 0 ? " and \(addedCodes) two-factor code generator\(addedCodes == 1 ? "" : "s")" : "") + "."
-        persist(updated) { showNotice(message) }
+        let addedLogins = !result.logins.isEmpty
+        persist(updated) {
+            if addedLogins { showEntrySidebar = true }      // so the imported logins can be seen
+            showNotice(message)
+        }
     }
 
     // MARK: Find and replace while editing
@@ -21798,6 +22560,7 @@ enum VaultCopier {
         if !isDirectory.boolValue {
             progress(0)
             try fm.copyItem(at: src, to: dst)
+            try checkSize(of: dst, matches: src)
             progress(1)
             return
         }
@@ -21825,6 +22588,18 @@ enum VaultCopier {
             copied += file.size
             progress(Double(copied) / Double(total))
         }
+        // Every piece must be complete before the copy counts as a backup.
+        for file in files {
+            try checkSize(of: dst.appendingPathComponent(file.path), matches: src.appendingPathComponent(file.path))
+        }
+    }
+
+    /// Throws if a copied file is not the same size as its source (a short or damaged copy).
+    private static func checkSize(of copy: URL, matches source: URL) throws {
+        let fm = FileManager.default
+        let expected = (try fm.attributesOfItem(atPath: source.path)[.size] as? NSNumber)?.int64Value
+        let actual = (try fm.attributesOfItem(atPath: copy.path)[.size] as? NSNumber)?.int64Value
+        guard let expected, actual == expected else { throw CocoaError(.fileWriteUnknown) }
     }
 }
 

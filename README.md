@@ -1,6 +1,28 @@
-## Mizzle 1.0
+## Mizzle 1.1
 
 A private vault for your whole digital life — encrypted on your Mac, and nowhere else. No cloud, no accounts, nothing synced.
+
+### New in 1.1
+
+- **Tools sidebar.** Stores, Notes, Journal, Photos, Contacts, Wallet, Vehicles and Bookmarks run down
+  the left of the main window and open beside it, not as separate pop-ups. Lock sits at the bottom.
+  The Tools menu lists them in the same order.
+- **Saves by itself.** Notes, the journal, contacts, the wallet, vehicles and bookmarks save a moment
+  after you stop typing, with a small **Saved** tick. No more Save and Done buttons. Anything still
+  being typed is saved before the vault locks, including an automatic lock.
+- **Resizable.** Every tool grows and shrinks with the window, so it fits a small laptop screen.
+- **More in the journal.** Weather, water, steps, caffeine, alcohol, resting heart rate and blood
+  pressure, next to hours slept and weight. A small arrow beside Energy shows or hides them all.
+  Insights can chart any of them by week or month, and they appear in the review and exports.
+- **CSV import makes login entries.** Passwords imported from another password manager become
+  entries with the password hidden, instead of plain text in the store.
+- **Simpler Settings,** in five tabs: Security, Locking, Backups, Appearance and About.
+  Read-only access is now set on the Change password screen, under the second password.
+- **Entries.** New entries are named Entry 1, Entry 2 and so on. A button under the store list
+  shows or hides the entries list.
+- **Clipboard** history sits next to **Clear memory** at the bottom right.
+- **Help** updated for all of this, and corrected where it was wrong in 1.0 (quick-lock saves
+  unsaved edits first; Recently deleted keeps attachments for 30 days).
 
 ### Encryption
 
@@ -27,7 +49,7 @@ A private vault for your whole digital life — encrypted on your Mac, and nowhe
 - Quick, encrypted links to the sites you sign in to often.
 - A **Links** dropdown opens any saved site in your browser in one click.
 - Add, rename, filter, and **drag to reorder**; scales comfortably to 100+ entries.
-- A **Save** button persists changes without closing the window.
+- Changes save by themselves.
 
 ### Music and video
 

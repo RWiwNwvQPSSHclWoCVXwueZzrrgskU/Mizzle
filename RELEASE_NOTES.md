@@ -1,6 +1,61 @@
-## Mizzle 1.0
+## Mizzle 1.1
 
 A private vault for your whole digital life — encrypted on your Mac, and nowhere else. No cloud, no accounts, nothing synced.
+
+### New in 1.1
+
+- **Tools sidebar.** Stores, Notes, Journal, Photos, Contacts, Wallet, Vehicles and Bookmarks run down
+  the left of the main window and open beside it, not as separate pop-ups. Lock sits at the bottom.
+  The Tools menu lists them in the same order.
+- **Saves by itself.** Notes, the journal, contacts, the wallet, vehicles and bookmarks save a moment
+  after you stop typing, with a small **Saved** tick. No more Save and Done buttons. Anything still
+  being typed is saved before the vault locks, including an automatic lock.
+- **Resizable.** Every tool grows and shrinks with the window, so it fits a small laptop screen.
+- **More in the journal.** Weather, water, steps, caffeine, alcohol, resting heart rate and blood
+  pressure, next to hours slept and weight. A small arrow beside Energy shows or hides them all.
+  Insights can chart any of them by week or month, and they appear in the review and exports.
+- **CSV import makes login entries.** Passwords imported from another password manager become
+  entries with the password hidden, instead of plain text in the store.
+- **Simpler Settings,** in five tabs: Security, Locking, Backups, Appearance and About.
+  Read-only access is now set on the Change password screen, under the second password.
+- **Entries.** New entries are named Entry 1, Entry 2 and so on. A button under the store list
+  shows or hides the entries list.
+- **Clipboard** history sits next to **Clear memory** at the bottom right.
+- **Help** updated for all of this, and corrected where it was wrong in 1.0 (quick-lock saves
+  unsaved edits first; Recently deleted keeps attachments for 30 days).
+
+### Fixes since 1.0
+
+- **Big backups:** encrypted "everything" exports no longer load each file into memory whole. Big files
+  go in 64 MB pieces, and the old 1.5 GB limit per file is gone. A single file over about 4 GB gets a
+  clear message instead of a vague error.
+- **Saving:** a save that starts while another is running waits its turn instead of being dropped.
+  Locking waits for a running save to finish, with "Locking as soon as the save finishes…" on screen.
+  If the last changes can't be saved, the lock screen says so.
+- **Nothing lost at lock:** anything typed but not yet saved in notes, the journal, contacts, the wallet,
+  vehicles or bookmarks, plus pinned clipboard items, is saved before the vault locks.
+- **Quick notes:** a quick note that arrives while Notes is open shows up there and is no longer
+  overwritten. A damaged quick note is set aside instead of hiding the ones after it.
+- **Switching vault files:** Switch file and Create new file wait until a save has finished.
+- **Vault copies:** copying a vault checks every copied file is complete.
+- **Photos:** exporting with "remove location" leaves out any picture whose location can't be removed,
+  instead of exporting it with the location.
+- **CSV import:** a stray quote mark no longer swallows the rest of the file, and passwords keep any
+  spaces at the start or end.
+- **Security check:** with read-only access on, it now warns that the second password alone can read
+  the vault, instead of reporting "two passwords" as fully safe.
+- **Stability:** fixed a possible crash after deleting a contact, vehicle or wallet item while editing it.
+- **Editing:** as in 1.0, the tools wait while a store is being edited, so unsaved store text can't end
+  up hidden behind a tool.
+
+### Compatibility
+
+- **Vaults and backup folders** are the same format as 1.0. Each version opens the other's.
+- **Encrypted "everything" exports** from 1.1 open in 1.0 only if every file in them is 64 MB or less.
+  Exports with a bigger file (a long video, say) need 1.1. 1.1 opens all 1.0 exports.
+- **Secure share** bundles from 1.1 need 1.1. 1.1 still opens bundles made by 1.0.
+- **Journal:** if 1.0 opens a vault and saves it, it drops the new journal numbers (weather, water,
+  steps, drinks, heart rate, blood pressure). Everything else is kept.
 
 ### Encryption
 
@@ -27,7 +82,7 @@ A private vault for your whole digital life — encrypted on your Mac, and nowhe
 - Quick, encrypted links to the sites you sign in to often.
 - A **Links** dropdown opens any saved site in your browser in one click.
 - Add, rename, filter, and **drag to reorder**; scales comfortably to 100+ entries.
-- A **Save** button persists changes without closing the window.
+- Changes save by themselves.
 
 ### Music and video
 
