@@ -1,6 +1,16 @@
-## Mizzle 1.1
+## Mizzle Vault 1.2
 
 A private vault for your whole digital life — encrypted on your Mac, and nowhere else. No cloud, no accounts, nothing synced.
+
+### New in 1.2
+
+- **New name.** Mizzle is now **Mizzle Vault**, to go with [Mizzle Audio](https://github.com/RWiwNwvQPSSHclWoCVXwueZzrrgskU/MizzleAudio)
+  and [Mizzle Video](https://github.com/RWiwNwvQPSSHclWoCVXwueZzrrgskU/MizzleVideo).
+- **About Mizzle Vault,** in the app menu, now says what the app does.
+- **Your vault stays where it is,** in `Documents/Mizzle`, and opens with the same password. Your settings carry over,
+  and backups and exports made with Mizzle still open.
+- **Updating from Mizzle:** quit Mizzle, put Mizzle Vault in your Applications folder, and once your vault has opened
+  in it, move the old Mizzle app to the Trash. Leave the `Mizzle` folder in Documents alone: that is your vault.
 
 ### New in 1.1
 
@@ -65,7 +75,7 @@ A private vault for your whole digital life — encrypted on your Mac, and nowhe
   - **AES-256 · Serpent-256 · Twofish-256** — a VeraCrypt-style three-cipher cascade.
 - Keys are derived from your password with **PBKDF2-HMAC-SHA256** and a per-vault random salt.
 - Every item — the vault body, attachments, thumbnails and photos — is sealed with the
-  chosen cipher. The cipher in use is shown in **About Mizzle** and in **Settings**.
+  chosen cipher. The cipher in use is shown in **About Mizzle Vault** and in **Settings**.
 - Existing AES-256 vaults are fully backward compatible and open unchanged.
 
 ### Security extras
@@ -86,11 +96,11 @@ A private vault for your whole digital life — encrypted on your Mac, and nowhe
 
 ### Music and video
 
-- Mizzle is now the vault only. The music and video players are separate apps, each with
+- Mizzle Vault is the vault only. The music and video players are separate apps, each with
   its own menu bar icon:
   - **[Mizzle Audio](https://github.com/RWiwNwvQPSSHclWoCVXwueZzrrgskU/MizzleAudio)**: the music player, with playlists, equalizer, visualiser and mini player.
   - **[Mizzle Video](https://github.com/RWiwNwvQPSSHclWoCVXwueZzrrgskU/MizzleVideo)**: the video library and player, with VLC support for MKV, AVI, WebM and more.
-- Videos stored inside the vault still play in Mizzle, in its own encrypted player.
+- Videos stored inside the vault still play in Mizzle Vault, in its own encrypted player.
 
 ### Quick note
 
@@ -105,7 +115,7 @@ A private vault for your whole digital life — encrypted on your Mac, and nowhe
 
 ### Install
 
-Download `Mizzle.zip`, unzip, and move `Mizzle.app` to your Applications folder.
+Download `Mizzle.Vault.zip`, unzip, and move `Mizzle Vault.app` to your Applications folder.
 
 ### Opening it the first time
 

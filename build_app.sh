@@ -1,6 +1,6 @@
 #!/bin/bash
-# build_app.sh - builds Mizzle.app (and Mizzle.zip) from Mizzle.swift
-# Mizzle is the encrypted vault only. The music and video players are the separate apps
+# build_app.sh - builds "Mizzle Vault.app" (and "Mizzle Vault.zip") from Mizzle.swift
+# Mizzle Vault (called Mizzle until 1.1) is the encrypted vault only. The music and video players are the separate apps
 # Mizzle Audio and Mizzle Video, each with its own build.sh.
 #
 # Usage:
@@ -20,9 +20,12 @@ set -euo pipefail
 cd "$(dirname "$0")"
 
 SOURCE="Mizzle.swift"
-APP_NAME="Mizzle"
+APP_NAME="Mizzle Vault"
+EXEC_NAME="MizzleVault"
+ICON_NAME="Mizzle"
+# Still the ID from when the app was called Mizzle, on purpose: your settings are kept under it.
 BUNDLE_ID="com.example.Mizzle"
-VERSION="1.1"
+VERSION="1.2"
 MIN_MACOS="13.0"
 
 if [ ! -f "$SOURCE" ]; then
@@ -39,30 +42,30 @@ mkdir -p .build_tmp
 for arch in "${ARCHS[@]}"; do
     echo "Compiling for $arch..."
     swiftc -parse-as-library -O -target "$arch-apple-macos$MIN_MACOS" \
-        "$SOURCE" -o ".build_tmp/$APP_NAME-$arch"
+        "$SOURCE" -o ".build_tmp/$EXEC_NAME-$arch"
 done
 
 echo "Creating the app..."
 mkdir -p "$APP_NAME.app/Contents/MacOS" "$APP_NAME.app/Contents/Resources"
-lipo -create ".build_tmp/$APP_NAME-arm64" ".build_tmp/$APP_NAME-x86_64" \
-    -output "$APP_NAME.app/Contents/MacOS/$APP_NAME"
+lipo -create ".build_tmp/$EXEC_NAME-arm64" ".build_tmp/$EXEC_NAME-x86_64" \
+    -output "$APP_NAME.app/Contents/MacOS/$EXEC_NAME"
 
 # --- app icon (optional) --------------------------------------------------------------------
 # Embeds Resources/Mizzle.icns and adds the icon keys to Info.plist, if an icon file is present.
 ICON_PLIST=""
 emit_icon_keys() {
     ICON_PLIST="    <key>CFBundleIconFile</key>
-    <string>$APP_NAME</string>
+    <string>$ICON_NAME</string>
     <key>CFBundleIconName</key>
-    <string>$APP_NAME</string>"
+    <string>$ICON_NAME</string>"
 }
 ICON_PNG=""
-if [ -f "$APP_NAME.icns" ]; then
-    echo "Adding app icon ($APP_NAME.icns)..."
-    cp "$APP_NAME.icns" "$APP_NAME.app/Contents/Resources/$APP_NAME.icns"
+if [ -f "$ICON_NAME.icns" ]; then
+    echo "Adding app icon ($ICON_NAME.icns)..."
+    cp "$ICON_NAME.icns" "$APP_NAME.app/Contents/Resources/$ICON_NAME.icns"
     emit_icon_keys
 else
-    for cand in "AppIcon.png" "icon.png" "$APP_NAME.png"; do
+    for cand in "AppIcon.png" "icon.png" "$ICON_NAME.png"; do
         if [ -f "$cand" ]; then ICON_PNG="$cand"; break; fi
     done
     if [ -n "$ICON_PNG" ]; then
@@ -73,7 +76,7 @@ else
                 sips -z "$s" "$s"           "$ICON_PNG" --out ".iconset/icon_${s}x${s}.png"    >/dev/null 2>&1 || true
                 sips -z "$((s*2))" "$((s*2))" "$ICON_PNG" --out ".iconset/icon_${s}x${s}@2x.png" >/dev/null 2>&1 || true
             done
-            if iconutil -c icns .iconset -o "$APP_NAME.app/Contents/Resources/$APP_NAME.icns" 2>/dev/null; then
+            if iconutil -c icns .iconset -o "$APP_NAME.app/Contents/Resources/$ICON_NAME.icns" 2>/dev/null; then
                 emit_icon_keys
             else
                 echo "  Could not build the icon (iconutil failed); building without a custom icon."
@@ -94,17 +97,17 @@ cat > "$APP_NAME.app/Contents/Info.plist" <<PLIST
     <key>CFBundleName</key>
     <string>$APP_NAME</string>
     <key>CFBundleDisplayName</key>
-    <string>Mizzle</string>
+    <string>$APP_NAME</string>
     <key>CFBundleIdentifier</key>
     <string>$BUNDLE_ID</string>
     <key>CFBundleExecutable</key>
-    <string>$APP_NAME</string>
+    <string>$EXEC_NAME</string>
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
     <string>$VERSION</string>
     <key>CFBundleVersion</key>
-    <string>2</string>
+    <string>3</string>
 $ICON_PLIST
     <key>LSMinimumSystemVersion</key>
     <string>$MIN_MACOS</string>
@@ -113,9 +116,9 @@ $ICON_PLIST
     <key>NSPrincipalClass</key>
     <string>NSApplication</string>
     <key>NSMicrophoneUsageDescription</key>
-    <string>Mizzle records voice memos and keeps them encrypted in your vault.</string>
+    <string>Mizzle Vault records voice memos and keeps them encrypted in your vault.</string>
     <key>NSSpeechRecognitionUsageDescription</key>
-    <string>Mizzle can turn a voice memo into text on this Mac. The audio is not sent anywhere.</string>
+    <string>Mizzle Vault can turn a voice memo into text on this Mac. The audio is not sent anywhere.</string>
 </dict>
 </plist>
 PLIST

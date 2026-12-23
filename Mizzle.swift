@@ -1,5 +1,5 @@
 // Mizzle.swift
-// Mizzle: a macOS app that keeps text encrypted on disk, in a list of stores. Everything is unlocked with one password.
+// Mizzle Vault (called Mizzle until 1.1): a macOS app that keeps text encrypted on disk, in a list of stores. Everything is unlocked with one password.
 //
 // Build:  swiftc -parse-as-library Mizzle.swift -o Mizzle
 // Run:    ./Mizzle
@@ -1592,12 +1592,12 @@ extension VaultError: LocalizedError {
         switch self {
         case .keyDerivationFailed: return "The encryption key could not be created."
         case .backupTooLarge: return "A file in the vault is too big for one encrypted backup (about 4 GB is the limit). Back that file up separately, from the attachments folder, and leave it out of the backup."
-        case .badFile: return "The file is damaged or isn't a Mizzle file."
+        case .badFile: return "The file is damaged or isn't a Mizzle Vault file."
         case .secondPasswordRequired: return "A second password or keyfile is required."
         case .limitReached: return "The vault's attachment limit would be exceeded."
         case .readOnly: return "This vault is open with read-only access, so nothing can be changed or saved."
         case .changedOnDisk:
-            return "The vault file was changed by something else (for example a cloud sync) after Mizzle opened it. Nothing was overwritten. Lock and unlock to load the latest version, or save from the main screen to choose what to do."
+            return "The vault file was changed by something else (for example a cloud sync) after Mizzle Vault opened it. Nothing was overwritten. Lock and unlock to load the latest version, or save from the main screen to choose what to do."
         }
     }
 }
@@ -1642,7 +1642,7 @@ enum Vault {
         guard parts.count > 3, parts[1] == "Volumes" else { return nil }
         var isDir: ObjCBool = false
         if FileManager.default.fileExists(atPath: "/Volumes/" + parts[2], isDirectory: &isDir), isDir.boolValue { return nil }
-        return "The drive \u{201C}\(parts[2])\u{201D} that holds your Mizzle file isn't connected, so Mizzle can't use that location. Connect the drive (or open that vault), or choose another location."
+        return "The drive \u{201C}\(parts[2])\u{201D} that holds your Mizzle Vault file isn't connected, so Mizzle Vault can't use that location. Connect the drive (or open that vault), or choose another location."
     }
 
     /// The folder that holds the encrypted attachment files for a vault file: "secret.bin" -> "secret.bin.attachments".
@@ -1990,7 +1990,7 @@ enum Vault {
             write("Authenticator.txt", t)
         }
         if !content.diskVaultPasswords.isEmpty {
-            var t = "Passwords of your disk-image vaults (listed at the top of Mizzle's menu bar menu)\n\(rule)\n"
+            var t = "Passwords of your disk-image vaults (listed at the top of Mizzle Vault's menu bar menu)\n\(rule)\n"
             for item in content.diskVaultPasswords.values.sorted(by: { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }) {
                 t += item.name + ": " + item.password + "\n"
             }
@@ -2011,7 +2011,7 @@ enum Vault {
             write("Video notes.txt", t)
         }
 
-        write("Read me.txt", "This folder is a plain, UNENCRYPTED copy of your Mizzle vault, made \(when(Date())).\n\nMizzle Stores.txt, Entries.txt (including passwords), Notes.txt, Journal.txt, Contacts.txt, Wallet.txt, Reminders.txt, Authenticator.txt (login code secrets), Vault passwords.txt (if any) and the folders Attachments, Photos, Wallet and Recently deleted hold everything in the open.\nKeep it somewhere safe and delete it when you no longer need it.\nThis is for reading or moving to another program. To restore Mizzle itself, use \"Back up everything to an encrypted file\" or a full backup instead.\n")
+        write("Read me.txt", "This folder is a plain, UNENCRYPTED copy of your Mizzle Vault, made \(when(Date())).\n\nMizzle Stores.txt, Entries.txt (including passwords), Notes.txt, Journal.txt, Contacts.txt, Wallet.txt, Reminders.txt, Authenticator.txt (login code secrets), Vault passwords.txt (if any) and the folders Attachments, Photos, Wallet and Recently deleted hold everything in the open.\nKeep it somewhere safe and delete it when you no longer need it.\nThis is for reading or moving to another program. To restore Mizzle Vault itself, use \"Back up everything to an encrypted file\" or a full backup instead.\n")
 
         // 3. Decrypt and export every attachment and picture
         var jobs: [(dir: String, info: AttachmentInfo, label: String)] = []
@@ -3830,7 +3830,7 @@ struct QuickCaptureView: View {
                     .focused($focused)
                     .padding(.horizontal, 8)
             } else {
-                Text("Quick notes need a one-time setup. Open Mizzle and unlock it once with the quick-note shortcut turned on, then this works even while the vault is locked.")
+                Text("Quick notes need a one-time setup. Open Mizzle Vault and unlock it once with the quick-note shortcut turned on, then this works even while the vault is locked.")
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                     .padding(14)
@@ -3899,7 +3899,7 @@ final class QuickCapturePanel: NSObject, NSWindowDelegate {
         let p = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 520, height: 440),
                         styleMask: [.titled, .closable, .utilityWindow, .nonactivatingPanel],
                         backing: .buffered, defer: false)
-        p.title = "Mizzle quick note"
+        p.title = "Mizzle Vault quick note"
         p.isReleasedWhenClosed = false
         // A non-activating panel at a high level can sit over another app's full-screen space without pulling Mizzle forward.
         p.level = .statusBar
@@ -4030,7 +4030,7 @@ struct MizzleApp: App {
 
     var body: some Scene {
         // The space before the name moves the title a touch away from the window buttons.
-        WindowGroup("\u{2002}Mizzle", id: "main") {
+        WindowGroup("\u{2002}Mizzle Vault", id: "main") {
             ContentView()
                 .frame(minWidth: 940, minHeight: 700)
         }
@@ -4070,13 +4070,88 @@ struct WindowShortcutCommands: Commands {
     @Environment(\.openWindow) private var openWindow
 
     var body: some Commands {
+        CommandGroup(replacing: .appInfo) {
+            Button("About Mizzle Vault") { AppAboutWindow.shared.show() }
+        }
         CommandMenu("Quick") {
-            Button("Show Mizzle") { showMizzleMainWindow(openWindow) }
+            Button("Show Mizzle Vault") { showMizzleMainWindow(openWindow) }
                 .keyboardShortcut("z", modifiers: [.option, .command])
             Divider()
             Button("Lock now") { NotificationCenter.default.post(name: .mizzleLockNow, object: nil) }
                 .keyboardShortcut("l", modifiers: [.control, .option, .command])
         }
+    }
+}
+
+/// The window behind the app menu's "About Mizzle Vault". A panel, so it is never taken for the main window.
+/// It shows nothing from the vault, so it works while the vault is locked.
+final class AppAboutWindow {
+    static let shared = AppAboutWindow()
+    private var panel: NSPanel?
+
+    func show() {
+        if panel == nil {
+            let p = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 460, height: 560),
+                            styleMask: [.titled, .closable, .fullSizeContentView], backing: .buffered, defer: false)
+            p.title = "About Mizzle Vault"
+            p.titleVisibility = .hidden
+            p.titlebarAppearsTransparent = true
+            p.isMovableByWindowBackground = true
+            p.isReleasedWhenClosed = false
+            p.hidesOnDeactivate = false
+            let view = NSHostingView(rootView: AppAboutView())
+            p.contentView = view
+            p.setContentSize(view.fittingSize)
+            p.center()
+            panel = p
+        }
+        NSApp.activate(ignoringOtherApps: true)
+        panel?.makeKeyAndOrderFront(nil)
+    }
+}
+
+/// What the app is, in the same words as its web page.
+struct AppAboutView: View {
+    private let features: [(title: String, text: String)] = [
+        ("Keeps it all in one place", "encrypted photo albums, notes, a journal, contacts, a wallet and two-factor (TOTP) codes."),
+        ("Encrypts everything", "the vault, attachments, thumbnails and photos, with the cipher you choose."),
+        ("Extra locks", "an optional second password and keyfile, and read-only unlock."),
+        ("Decoy vault", "a separate password opens a different vault that looks no different from the outside."),
+        ("Encrypted bookmarks", "for the sites you sign in to, opened from a Links menu in one click."),
+        ("Encrypted backups", "and the vault locks again when you close its window."),
+    ]
+
+    private var version: String {
+        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "\u{2014}"
+    }
+
+    var body: some View {
+        VStack(spacing: 16) {
+            Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 88, height: 88)
+            VStack(spacing: 3) {
+                Text("Mizzle Vault").font(.title.weight(.bold))
+                Text("Version \(version)").foregroundStyle(.secondary)
+            }
+            Text("A private vault for your digital life, encrypted on your Mac and nowhere else. No cloud, no accounts, nothing synced.")
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+            VStack(alignment: .leading, spacing: 9) {
+                ForEach(features, id: \.title) { feature in
+                    (Text(feature.title).fontWeight(.semibold) + Text(": " + feature.text).foregroundColor(.secondary))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            VStack(spacing: 4) {
+                Link("More free Mac apps", destination: URL(string: "https://rwiwnwvqpsshclwocvxwuezzrrgsku.github.io/")!)
+                Text("Free and open source, under the GNU GPL v3. No warranty.")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
+        }
+        .padding(.horizontal, 30)
+        .padding(.top, 34)
+        .padding(.bottom, 24)
+        .frame(width: 460)
     }
 }
 
@@ -4115,7 +4190,7 @@ struct MenuBarContent: View {
         // When Mizzle and each vault were last backed up. Clicking it opens Vault settings.
         Button(backupStatus) { Moffer.Actions.settings() }
         Divider()
-        Button("Show Mizzle") { showMain() }.keyboardShortcut("z", modifiers: [.option, .command])
+        Button("Show Mizzle Vault") { showMain() }.keyboardShortcut("z", modifiers: [.option, .command])
         Divider()
         Button("Lock now") { NotificationCenter.default.post(name: .mizzleLockNow, object: nil) }
             .keyboardShortcut("l", modifiers: [.control, .option, .command])
@@ -4126,18 +4201,18 @@ struct MenuBarContent: View {
         Divider()
         // A button (not plain text) so the line shows bright, like the other details in this menu. It does nothing.
         Button(uptime.text) {}
-        Button("Quit Mizzle") { NSApp.terminate(nil) }.keyboardShortcut("q")
+        Button("Quit Mizzle Vault") { NSApp.terminate(nil) }.keyboardShortcut("q")
     }
 
     /// "Backed up: Mizzle 2 days ago · Private today".
     private var backupStatus: String {
         var parts: [String] = []
         if BackupManager.root == nil {
-            parts.append("Mizzle not set up")
+            parts.append("Mizzle Vault not set up")
         } else if let last = UserDefaults.standard.object(forKey: BackupManager.lastKey) as? Date {
-            parts.append("Mizzle " + Self.ago(last))
+            parts.append("Mizzle Vault " + Self.ago(last))
         } else {
-            parts.append("Mizzle never")
+            parts.append("Mizzle Vault never")
         }
         for v in vaults.vaults { parts.append(v.name + " " + (v.lastBackup.map(Self.ago) ?? "never")) }
         return "Backed up: " + parts.joined(separator: " \u{00B7} ")
@@ -4957,7 +5032,7 @@ struct ExportPasswordSheet: View {
                     Text("The passwords don't match.").font(.footnote).foregroundStyle(.red)
                 }
                 if offersSettings {
-                    Toggle("Include Mizzle's settings", isOn: $includeSettings)
+                    Toggle("Include Mizzle Vault's settings", isOn: $includeSettings)
                         .toggleStyle(.checkbox)
                 }
                 Text("Works like a full backup, in one file: your whole vault (stores, entries, notes, wallet, journal, contacts and so on), all attachments and photos. Everything inside is encrypted with this password. Restoring needs your vault password too.")
@@ -5067,7 +5142,7 @@ struct DecryptedExportView: View {
             }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("Your vault, attachments and photos are replaced by the ones in this file. Your current vault file is kept next to it as \u{201C}before-restore\u{201D}. Mizzle then locks; unlock with the vault password that belonged to this export.")
+            Text("Your vault, attachments and photos are replaced by the ones in this file. Your current vault file is kept next to it as \u{201C}before-restore\u{201D}. Mizzle Vault then locks; unlock with the vault password that belonged to this export.")
         }
     }
 }
@@ -5686,11 +5761,11 @@ struct ShortcutHelpView: View {
         ]),
         ("Tools", [
             ("⇧⌘F", "Search everything (stores, logins, wallet, journal, notes and more)"),
-            ("⌥⌘Z", "Show Mizzle (also in the Quick menu and the menu bar icon)"),
+            ("⌥⌘Z", "Show Mizzle Vault (also in the Quick menu and the menu bar icon)"),
             ("⌘N", "In Notes: new note (notes save themselves)")
         ]),
         ("From any app", [
-            ("⌃⌥⌘L", "Lock Mizzle at once, even when another app is in front (can be turned off in Settings)"),
+            ("⌃⌥⌘L", "Lock Mizzle Vault at once, even when another app is in front (can be turned off in Settings)"),
             ("⌃⌥⌘N", "Quick note: jot a note without unlocking. It is encrypted and moves into Notes next time you unlock (can be turned off in Settings)")
         ]),
         ("With the mouse", [
@@ -5711,7 +5786,7 @@ struct ShortcutHelpView: View {
             ("Logins", "Structured entries in each store: title, user name, password, address and notes, with a strength meter, a password generator and one-click copy."),
             ("Attachments", "Pictures, PDFs and any other file, each stored as its own encrypted file next to the vault. Preview, export, move or remove them. Up to 100 MB each."),
             ("Search", "The box beside the stores searches text, names, attachment names and the contents of documents. Options: match case, whole words, this store only. Find and replace while editing."),
-            ("Clipboard", "Recent copies are remembered in memory only and wiped on lock. Pin items, put them back with ⌥⌘1 … ⌥⌘0. Anything Mizzle copies is concealed and cleared after a delay."),
+            ("Clipboard", "Recent copies are remembered in memory only and wiped on lock. Pin items, put them back with ⌥⌘1 … ⌥⌘0. Anything Mizzle Vault copies is concealed and cleared after a delay."),
             ("History and trash", "Replaced text is kept as versions you can restore. Removed attachments wait in Recently deleted for 30 days, where they can be restored."),
             ("Two-factor codes", "Stores 6-digit authenticator codes (TOTP) so you can copy them without a phone."),
             ("Entry labels, icons and favourites", "Right-click an entry to give it a colour label, a small icon or a star. Starred entries move to the top of the list. Drag an entry to reorder it, or drop it on a store in the left list to move it there (or use Move to store)."),
@@ -5733,15 +5808,15 @@ struct ShortcutHelpView: View {
             ("Import passwords from CSV", "Tools > Import passwords from CSV turns another password manager\u{2019}s export into login entries in the current store, with the passwords hidden. Two-factor secrets go into Two-factor codes. Delete the CSV file afterwards: it is not encrypted."),
             ("Search everything", "One search across stores, logins, wallet, contacts, journal, notes, and 2FA entries. Jump straight to a result."),
             ("Clipboard panel", "The Clipboard button at the bottom right opens the recent-copies list: pin, copy again or clear."),
-            ("Unsaved edits", "If a store, its entries or the Private page is open for editing with changes you have not saved, quitting, closing the window and the Lock button ask first: Save, discard, or Cancel. The automatic locks (inactivity, sleep, the quick-lock shortcut) save those edits first and then lock. Notes, Journal, Contacts, Wallet, Vehicles and Bookmarks save themselves as you go, and anything still being typed in them is saved before Mizzle locks."),
-            ("Vaults", "Encrypted disk images made by macOS itself, for big files (up to 1 TB each, no limit per file). They are listed at the top of Mizzle's menu bar menu: click a vault to open it (it appears in Finder like a drive) or to close it. Vault settings has shortcuts (\u{2303}\u{2325}\u{2318}M closes every vault; \u{2303}\u{2325}\u{2318}1 to 9 for single vaults), automatic backups, time limits and Touch ID. Locking Mizzle closes the vaults too, unless switched off. Tick \u{201C}Keep this password in Mizzle\u{201D} when opening a vault and, while Mizzle is unlocked, it opens without typing; a vault can also open by itself when Mizzle unlocks (Vault settings > Your vaults). An attachment can be moved into an open vault (right-click > Move to vault). The line under the vaults shows when Mizzle and each vault were last backed up."),
+            ("Unsaved edits", "If a store, its entries or the Private page is open for editing with changes you have not saved, quitting, closing the window and the Lock button ask first: Save, discard, or Cancel. The automatic locks (inactivity, sleep, the quick-lock shortcut) save those edits first and then lock. Notes, Journal, Contacts, Wallet, Vehicles and Bookmarks save themselves as you go, and anything still being typed in them is saved before Mizzle Vault locks."),
+            ("Vaults", "Encrypted disk images made by macOS itself, for big files (up to 1 TB each, no limit per file). They are listed at the top of Mizzle Vault's menu bar menu: click a vault to open it (it appears in Finder like a drive) or to close it. Vault settings has shortcuts (\u{2303}\u{2325}\u{2318}M closes every vault; \u{2303}\u{2325}\u{2318}1 to 9 for single vaults), automatic backups, time limits and Touch ID. Locking Mizzle Vault closes the vaults too, unless switched off. Tick \u{201C}Keep this password in Mizzle Vault\u{201D} when opening a vault and, while Mizzle Vault is unlocked, it opens without typing; a vault can also open by itself when Mizzle Vault unlocks (Vault settings > Your vaults). An attachment can be moved into an open vault (right-click > Move to vault). The line under the vaults shows when Mizzle Vault and each vault were last backed up."),
             ("Copy buttons", "Notes, Journal, the Private page and each entry's text have a Copy button for the text you have selected. ⌥C does the same. Journal also has a Case menu to change the selected text to capitals, small letters or Capitalised Words."),
-            ("Menu bar icon and Quick menu", "The lock icon near the clock (and the Quick menu at the top of the screen) shows or hides Mizzle and locks at once. Only one copy of Mizzle can run: starting a second brings the first to the front."),
-            ("Videos", "Videos kept in the vault play in Mizzle's own player with the standard macOS controls, decrypted in memory. For a full video library and player (MKV, AVI, subtitles and more), use the separate Mizzle Video app.")
+            ("Menu bar icon and Quick menu", "The lock icon near the clock (and the Quick menu at the top of the screen) shows or hides Mizzle Vault and locks at once. Only one copy of Mizzle Vault can run: starting a second brings the first to the front."),
+            ("Videos", "Videos kept in the vault play in Mizzle Vault's own player with the standard macOS controls, decrypted in memory. For a full video library and player (MKV, AVI, subtitles and more), use the separate Mizzle Video app.")
         ]),
         ("Safety and recovery", [
             ("Password health", "Finds weak, reused and old passwords across all logins."),
-            ("Backups", "Tools > Backups and restore, or Settings > Backups. Scheduled backups of the vault (the encrypted vault, attachments and photos, plus, if you leave the box ticked, a plain Settings.plist with your settings that is NOT encrypted), with a verify step and a restore wizard. \"Apply saved settings\" puts the backup folder's Settings.plist back. Mizzle also keeps the last three versions of the vault file beside it. \"Back up everything\" makes one dated folder holding the vault, attachments and photos (all still encrypted), a Read me, and optionally your settings (those are not encrypted); \"Restore everything from a folder\" puts it all back. Your music and video files are not copied."),
+            ("Backups", "Tools > Backups and restore, or Settings > Backups. Scheduled backups of the vault (the encrypted vault, attachments and photos, plus, if you leave the box ticked, a plain Settings.plist with your settings that is NOT encrypted), with a verify step and a restore wizard. \"Apply saved settings\" puts the backup folder's Settings.plist back. Mizzle Vault also keeps the last three versions of the vault file beside it. \"Back up everything\" makes one dated folder holding the vault, attachments and photos (all still encrypted), a Read me, and optionally your settings (those are not encrypted); \"Restore everything from a folder\" puts it all back. Your music and video files are not copied."),
             ("Recovery kit", "A printable sheet (with a QR code) for recovering access, and a Test my recovery step to prove it works."),
             ("Secure share", "Packs chosen items into an encrypted .mzshare file protected by its own password, and opens files others send you."),
             ("Private page", "The bar above the store list (called Private until you rename it: right-click it) opens a page of its own, apart from the ten stores, for typing in passwords and other private text. Click Edit, type, then Save. It is kept encrypted in the vault like everything else, and is included in backups, the encrypted export and the plain export."),
@@ -5753,12 +5828,12 @@ struct ShortcutHelpView: View {
         ]),
         ("Locking and privacy", [
             ("Auto-lock and lock on sleep", "Locks after a chosen time of inactivity, and when the Mac sleeps or the screen locks."),
-            ("Quick-lock ⌃⌥⌘L", "Locks at once from any app. Unsaved edits are saved first, then Mizzle locks."),
+            ("Quick-lock ⌃⌥⌘L", "Locks at once from any app. Unsaved edits are saved first, then Mizzle Vault locks."),
             ("Quick note ⌃⌥⌘N", "Jot a note from any app without unlocking. It is sealed with a public key so only the open vault can read it, then moved into Notes."),
             ("Touch ID", "Optional unlock with Touch ID (Settings > Security), stored in the Keychain. Less strict than typing the password."),
             ("Decoy vault", "A hidden second vault in the same file that opens with a different password, for when you are forced to unlock. Set up in Settings > Security."),
             ("Read-only access", "Needs two passwords. Turn it on with Change password (under the second password), then to look without being able to change anything, leave the first password blank and type only the second password. You see everything, but changing, copying, exporting, backing up, sharing and changing passwords are all turned off, and nothing is saved. An orange banner says Read-only access. Lock and unlock with both passwords for full access. Careful: anyone who learns the second password can read the vault, so make it a strong one. A vault with only one password can't use this, and a keyfile, if you use one, is still needed."),
-            ("Menu bar icon", "Keeps Mizzle available, locked, after the window is closed: show it, lock now.")
+            ("Menu bar icon", "Keeps Mizzle Vault available, locked, after the window is closed: show it, lock now.")
         ])
     ]
 
@@ -7033,7 +7108,7 @@ enum BiometricUnlock {
         let context = LAContext()
         context.localizedFallbackTitle = ""          // no "enter password" button: the password field is right there
         context.evaluatePolicy(.deviceOwnerAuthenticationWithBiometrics,
-                               localizedReason: "Unlock your Mizzle vault") { success, _ in
+                               localizedReason: "Unlock your Mizzle Vault") { success, _ in
             DispatchQueue.main.async { completion(success ? fetch(path: path) : nil) }
         }
     }
@@ -9098,7 +9173,7 @@ struct JournalSheet: View {
                     Button("From the Photos app…") { pickingFromPhotosApp = true }
                         .help("Choose pictures from the macOS Photos app. Copies are encrypted into a Journal album.")
                 }
-                Button("Mizzle gallery") { commit(); onNavigate(.photos) }.help("Saves this entry first, then opens Mizzle's own Photos gallery")
+                Button("Mizzle Vault gallery") { commit(); onNavigate(.photos) }.help("Saves this entry first, then opens Mizzle Vault's own Photos gallery")
                 Button("Done") { pickingPhotos = false }.keyboardShortcut(.defaultAction)
             }
             if albums.allSatisfy({ $0.photos.isEmpty }) {
@@ -10208,7 +10283,7 @@ final class VoiceRecorder: ObservableObject {
         // macOS ends an app at once if it asks for the microphone without a usage description in its Info.plist.
         // Check first, so Mizzle explains instead of closing.
         guard Bundle.main.object(forInfoDictionaryKey: "NSMicrophoneUsageDescription") != nil else {
-            notice = "Mizzle can't use the microphone as it is built. Add NSMicrophoneUsageDescription to the app's Info.plist (build it as an app, not a bare program), then try again."
+            notice = "Mizzle Vault can't use the microphone as it is built. Add NSMicrophoneUsageDescription to the app's Info.plist (build it as an app, not a bare program), then try again."
             return
         }
         var transcribe = wantsTranscript
@@ -10220,7 +10295,7 @@ final class VoiceRecorder: ObservableObject {
         AVCaptureDevice.requestAccess(for: .audio) { granted in
             DispatchQueue.main.async {
                 guard granted else {
-                    self.notice = "Microphone access is off. Allow it for Mizzle (or the app that runs it) in System Settings → Privacy & Security → Microphone."
+                    self.notice = "Microphone access is off. Allow it for Mizzle Vault (or the app that runs it) in System Settings → Privacy & Security → Microphone."
                     return
                 }
                 if transcribe {
@@ -10563,7 +10638,7 @@ enum BackupManager {
             switch self {
             case .noFolder: return "Choose a backup folder first."
             case .noVault: return "There is no vault file to back up."
-            case .notFullBackup: return "That folder is not a Mizzle full backup (it has no Vault.mzl file)."
+            case .notFullBackup: return "That folder is not a Mizzle Vault full backup (it has no Vault.mzl file)."
             }
         }
     }
@@ -10692,14 +10767,14 @@ enum BackupManager {
             settingsCount = kept.count
         }
 
-        var readme = "This folder is a full Mizzle backup, made \(Date().formatted(date: .long, time: .shortened)).\n\n"
+        var readme = "This folder is a full Mizzle Vault backup, made \(Date().formatted(date: .long, time: .shortened)).\n\n"
         readme += "Vault.mzl            your encrypted vault (notes, passwords, contacts, wallet, journal and so on)\n"
         readme += "Files/attachments    your encrypted attachments\n"
         readme += "Files/photos         your encrypted photos\n"
-        if includeSettings { readme += "Settings.plist       Mizzle's settings. NOT ENCRYPTED.\n" }
+        if includeSettings { readme += "Settings.plist       Mizzle Vault's settings. NOT ENCRYPTED.\n" }
         readme += "\nYour music and video files are not in this folder; they stay where they are.\n"
         if hasKeyfile { readme += "\nYour vault also needs its keyfile, which is NOT in this folder. Keep a copy of the keyfile somewhere safe, or the vault cannot be opened.\n" }
-        readme += "\nTo restore: open Mizzle, then Tools > Backups and restore > Restore everything from a folder, and choose this folder. Then unlock with the password that belonged to this backup.\n"
+        readme += "\nTo restore: open Mizzle Vault, then Tools > Backups and restore > Restore everything from a folder, and choose this folder. Then unlock with the password that belonged to this backup.\n"
         try readme.write(to: folder.appendingPathComponent("Read me.txt"), atomically: true, encoding: .utf8)
         return FullResult(folder: folder, files: a.copied + p.copied, settings: settingsCount)
     }
@@ -10907,7 +10982,7 @@ struct BackupSheet: View {
         guard alert.runModal() == .alertFirstButtonReturn else { return }
         do {
             let n = try BackupManager.applySettings(from: file)
-            message = "Applied \(n) saved settings. Quit Mizzle and open it again to finish."
+            message = "Applied \(n) saved settings. Quit Mizzle Vault and open it again to finish."
         } catch {
             message = "Could not apply the settings: \(error.localizedDescription)"
         }
@@ -10915,7 +10990,7 @@ struct BackupSheet: View {
 
     private func chooseFullBackup() {
         let panel = NSOpenPanel()
-        panel.title = "Choose a Mizzle full backup folder"
+        panel.title = "Choose a Mizzle Vault full backup folder"
         panel.message = "Choose the folder named \u{201C}Mizzle Full Backup\u{2026}\u{201D} (it contains Vault.mzl)."
         panel.prompt = "Choose"
         panel.canChooseFiles = false
@@ -11080,7 +11155,7 @@ struct RecoveryKitPage: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Text("Mizzle recovery kit").font(.system(size: 28, weight: .bold))
+            Text("Mizzle Vault recovery kit").font(.system(size: 28, weight: .bold))
             Text("Made \(Date().formatted(date: .long, time: .shortened))").foregroundColor(.gray)
             Divider()
             Group {
@@ -11114,7 +11189,7 @@ struct RecoveryKitPage: View {
                 }
             }
             Spacer()
-            Text("Also keep a copy of the vault file and its \"attachments\" and \"photos\" folders (Mizzle's Backups feature does this).")
+            Text("Also keep a copy of the vault file and its \"attachments\" and \"photos\" folders (Mizzle Vault's Backups feature does this).")
                 .font(.system(size: 11)).foregroundColor(.gray)
         }
         .padding(48)
@@ -11165,7 +11240,7 @@ struct RecoveryKitSheet: View {
         if ReadOnlyMode.blocks("exporting") { return }
         let panel = NSSavePanel()
         panel.title = "Save the recovery kit as a PDF"
-        panel.nameFieldStringValue = "Mizzle recovery kit.pdf"
+        panel.nameFieldStringValue = "Mizzle Vault recovery kit.pdf"
         guard panel.runModal() == .OK, let url = panel.url else { return }
         let view = hostingView()
         let data = view.dataWithPDF(inside: view.bounds)
@@ -11184,7 +11259,7 @@ struct RecoveryKitSheet: View {
                 Spacer()
                 Button("Done", action: onClose).keyboardShortcut(.defaultAction)
             }
-            Text("A printable sheet with your vault's location and, if you choose, your password(s) as text and a QR code. Keep it somewhere physically safe. Mizzle cannot recover a forgotten password for you.")
+            Text("A printable sheet with your vault's location and, if you choose, your password(s) as text and a QR code. Keep it somewhere physically safe. Mizzle Vault cannot recover a forgotten password for you.")
                 .font(.footnote).foregroundStyle(.secondary)
             Toggle("Include my password(s) on the sheet", isOn: $includeSecrets)
             Text(includeSecrets
@@ -11197,7 +11272,7 @@ struct RecoveryKitSheet: View {
             }
             Divider()
             Text("Test my recovery").font(.subheadline.weight(.medium))
-            Text("Type the password exactly as written on your sheet and Mizzle checks that it opens this vault.")
+            Text("Type the password exactly as written on your sheet and Mizzle Vault checks that it opens this vault.")
                 .font(.footnote).foregroundStyle(.secondary)
             SecureField("Password from the sheet", text: $testPassword).textFieldStyle(.roundedBorder)
             if let second, !second.isEmpty {
@@ -11338,7 +11413,7 @@ struct SecureShareSheet: View {
         guard !items.isEmpty, !password.isEmpty else { return }
         let panel = NSSavePanel()
         panel.title = "Save the shared bundle"
-        panel.nameFieldStringValue = "Shared from Mizzle.mzshare"
+        panel.nameFieldStringValue = "Shared from Mizzle Vault.mzshare"
         guard panel.runModal() == .OK, let url = panel.url else { return }
         let package = SharePackage(note: note, created: Date(), expires: expires ? expiryDate : nil, items: items)
         do {
@@ -11358,7 +11433,7 @@ struct SecureShareSheet: View {
                 Spacer()
                 Button("Done", action: onClose).keyboardShortcut(.cancelAction)
             }
-            Text("Pick what to share. It goes into one encrypted file that the other person opens in Mizzle with the password below.")
+            Text("Pick what to share. It goes into one encrypted file that the other person opens in Mizzle Vault with the password below.")
                 .font(.footnote).foregroundStyle(.secondary)
             List {
                 Section("Logins") {
@@ -11433,7 +11508,7 @@ struct OpenShareSheet: View {
         do {
             onOpened(try SecureShare.read(url, password: password))
         } catch VaultError.badFile {
-            errorText = "That isn't a Mizzle shared bundle."
+            errorText = "That isn't a Mizzle Vault shared bundle."
         } catch {
             errorText = "Wrong password, or the file is damaged."
         }
@@ -11701,7 +11776,7 @@ struct PasswordHealthSheet: View {
             Text("\(report.checked) password\(report.checked == 1 ? "" : "s") checked on this Mac. \(report.rows.count) need attention.")
                 .foregroundStyle(.secondary)
             if report.unknownAge > 0 {
-                Text("\(report.unknownAge) have no change date yet. Mizzle notes the date from the next time each password is changed, so \"old\" checks improve over time.")
+                Text("\(report.unknownAge) have no change date yet. Mizzle Vault notes the date from the next time each password is changed, so \"old\" checks improve over time.")
                     .font(.footnote).foregroundStyle(.secondary)
             }
             if report.rows.isEmpty {
@@ -12574,7 +12649,7 @@ struct VehiclesSheet: View {
                         Button("Open") { onOpen(ref.info) }.disabled(!ref.info.canPreview)
                     } else {
                         Image(systemName: "questionmark.square.dashed").frame(width: 32, height: 32)
-                        Text("A file that is no longer in Mizzle").foregroundStyle(.secondary)
+                        Text("A file that is no longer in Mizzle Vault").foregroundStyle(.secondary)
                         Spacer()
                     }
                     Button { items[i].fileIDs.removeAll { $0 == id } } label: { Image(systemName: "minus.circle") }
@@ -12597,7 +12672,7 @@ struct VehiclesSheet: View {
                     }
                 }
                 .disabled(adding || storeNames.isEmpty)
-                Menu("Link a file already in Mizzle") {
+                Menu("Link a file already in Mizzle Vault") {
                     ForEach(available) { ref in
                         Button("\(ref.info.name)  (\(ref.store))") { items[i].fileIDs.append(ref.id) }
                     }
@@ -12778,7 +12853,7 @@ struct ContactsSheet: View {
         if ReadOnlyMode.blocks("exporting") { return }
         let panel = NSSavePanel()
         panel.title = "Save contacts as a PDF"
-        panel.nameFieldStringValue = "Mizzle contacts.pdf"
+        panel.nameFieldStringValue = "Mizzle Vault contacts.pdf"
         panel.allowedContentTypes = [.pdf]
         guard panel.runModal() == .OK, let url = panel.url else { return }
         exportNote = ContactsPDF.write(items, to: url) ? "Saved \(url.lastPathComponent)" : "Could not save the PDF"
@@ -13322,7 +13397,7 @@ struct WalletSheet: View {
                 .frame(minWidth: 520)
             }
             Divider()
-            Text("Everything here is encrypted inside the vault, photos included. Mizzle shows what is due when you unlock, never while the vault is locked.")
+            Text("Everything here is encrypted inside the vault, photos included. Mizzle Vault shows what is due when you unlock, never while the vault is locked.")
                 .font(.footnote).foregroundStyle(.secondary).padding(8)
         }
         .frame(minWidth: 640, maxWidth: .infinity, minHeight: 480, maxHeight: .infinity)
@@ -13438,7 +13513,7 @@ struct AboutSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack {
-                Text("About Mizzle").font(.headline)
+                Text("About Mizzle Vault").font(.headline)
                 Spacer()
                 Button("Done", action: onClose).keyboardShortcut(.defaultAction)
             }
@@ -13465,7 +13540,7 @@ struct AboutContent: View {
                 Image(systemName: "lock.shield.fill")
                     .font(.system(size: 36)).foregroundStyle(.secondary)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Mizzle").font(.title3.weight(.bold))
+                    Text("Mizzle Vault").font(.title3.weight(.bold))
                     Text("Version \(version)").font(.footnote).foregroundStyle(.secondary)
                 }
             }
@@ -13621,13 +13696,13 @@ struct SettingsSheet: View {
                     Toggle("Also lock on sleep or screen lock", isOn: $lockOnSleep)
                     Divider()
                     Toggle("Quick-lock shortcut \(QuickLockHotKey.label) (works from any app)", isOn: $quickLockHotKey)
-                        .help("Press \(QuickLockHotKey.label) in any app to lock Mizzle at once. Unsaved edits are saved first, as with auto-lock.")
+                        .help("Press \(QuickLockHotKey.label) in any app to lock Mizzle Vault at once. Unsaved edits are saved first, as with auto-lock.")
                     Toggle("Quick-note shortcut \(QuickCaptureHotKey.label) (works from any app, even while locked)", isOn: $quickCaptureHotKey)
                         .help("Press \(QuickCaptureHotKey.label) to jot a note without unlocking. It is encrypted and moves into Notes the next time you unlock.")
                     Toggle("Close-all-vaults shortcut \(Moffer.CloseAllHotKey.label) (works from any app)", isOn: $closeAllVaultsHotKey)
-                        .help("Press \(Moffer.CloseAllHotKey.label) in any app to close every vault at once (and lock Mizzle, unless that is switched off in Vault settings). The same switch is in Vault settings.")
+                        .help("Press \(Moffer.CloseAllHotKey.label) in any app to close every vault at once (and lock Mizzle Vault, unless that is switched off in Vault settings). The same switch is in Vault settings.")
                         .onChange(of: closeAllVaultsHotKey) { on in Moffer.CloseAllHotKey.shared.setEnabled(on) }
-                    Text("If another app already uses one of these key combinations, Mizzle turns that shortcut off and tells you.")
+                    Text("If another app already uses one of these key combinations, Mizzle Vault turns that shortcut off and tells you.")
                         .font(.footnote).foregroundStyle(.secondary)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -13646,12 +13721,12 @@ struct SettingsSheet: View {
                         .labelsHidden()
                         .fixedSize()
                     }
-                    Text("Only clears it if the clipboard still holds what Mizzle put there.")
+                    Text("Only clears it if the clipboard still holds what Mizzle Vault put there.")
                         .font(.footnote).foregroundStyle(.secondary)
-                    Toggle("Hide Mizzle's windows from screenshots and screen recordings", isOn: $hideFromCapture)
+                    Toggle("Hide Mizzle Vault's windows from screenshots and screen recordings", isOn: $hideFromCapture)
                     Text("Best effort: it works for the classic capture tools, but newer macOS versions let some capture methods ignore it.")
                         .font(.footnote).foregroundStyle(.secondary)
-                    Toggle("Cover the window when Mizzle is in the background", isOn: $coverWhenInactive)
+                    Toggle("Cover the window when Mizzle Vault is in the background", isOn: $coverWhenInactive)
                     if biometricAvailable {
                         Toggle("Unlock with Touch ID", isOn: biometricEnabled)
                         Text("Keeps your password(s) in the Keychain on this Mac and releases them after Touch ID. Convenient, but less strict than typing the password every time.")
@@ -13688,7 +13763,7 @@ struct SettingsSheet: View {
                 GroupBox("Decoy vault") {
                     VStack(alignment: .leading, spacing: 8) {
                         Text(decoyOn ? "A decoy vault is set up. Unlock with the decoy password to open it."
-                                     : "A second password that opens a different, harmless vault. Use it if you are ever made to unlock Mizzle.")
+                                     : "A second password that opens a different, harmless vault. Use it if you are ever made to unlock Mizzle Vault.")
                             .font(.footnote).foregroundStyle(.secondary)
                         if showDecoyForm {
                             SecureField("Decoy password", text: $decoyPassword).textFieldStyle(.roundedBorder)
@@ -13778,10 +13853,10 @@ struct SettingsSheet: View {
     @ViewBuilder private var menuBarBox: some View {
             GroupBox("Menu bar") {
                 VStack(alignment: .leading, spacing: 8) {
-                    Toggle("Show the Mizzle icon in the menu bar", isOn: $showMenuBarIcon)
+                    Toggle("Show the Mizzle Vault icon in the menu bar", isOn: $showMenuBarIcon)
                     Button("Vault settings\u{2026}") { Moffer.Actions.settings() }
                         .help("Settings for your encrypted disk-image vaults (also in the menu bar menu)")
-                    Text("Lets you bring up the window or lock at once, and holds your vaults. With it on, closing the window locks the vault and keeps Mizzle running; with it off, closing the window quits.")
+                    Text("Lets you bring up the window or lock at once, and holds your vaults. With it on, closing the window locks the vault and keeps Mizzle Vault running; with it off, closing the window quits.")
                         .font(.footnote).foregroundStyle(.secondary)
                     if showMenuBarIcon {
                         Text("Icon").font(.subheadline.weight(.semibold)).padding(.top, 4)
@@ -14211,7 +14286,7 @@ struct ContentView: View {
                     Image(systemName: "lock.shield.fill")
                         .font(.system(size: 40))
                         .foregroundStyle(.secondary)
-                    Text("Welcome to Mizzle")
+                    Text("Welcome to Mizzle Vault")
                         .font(.system(size: 26, weight: .bold, design: .rounded))
                     Text("Your text, logins, photos and notes are locked with one password that only you know. Nothing leaves this Mac.")
                         .font(.callout)
@@ -14568,7 +14643,7 @@ struct ContentView: View {
                         pendingConflict = nil
                     }
                 } message: {
-                    Text("Something else changed the vault file after Mizzle opened it (for example a cloud sync or another Mac). If you overwrite it, the other version is kept next to the vault file, in a file ending in \".conflict-\" and the date. Cancel keeps your changes on screen; export them or lock and unlock to load the other version.")
+                    Text("Something else changed the vault file after Mizzle Vault opened it (for example a cloud sync or another Mac). If you overwrite it, the other version is kept next to the vault file, in a file ending in \".conflict-\" and the date. Cancel keeps your changes on screen; export them or lock and unlock to load the other version.")
                 }
     }
 
@@ -14902,7 +14977,7 @@ struct ContentView: View {
                         ClipboardGuard.shared.clearAll()
                         clearMemory()
                     }
-                    .help("Empties the clipboard and Mizzle's copy history (pinned copies too), so nothing copied, such as a password, is left behind. Your vault is not changed.")
+                    .help("Empties the clipboard and Mizzle Vault's copy history (pinned copies too), so nothing copied, such as a password, is left behind. Your vault is not changed.")
                     clipboardPanelButton
                 }
             }
@@ -14952,7 +15027,7 @@ struct ContentView: View {
             Button("Re-encrypt") { runReencrypt(password: sessionPassword, second: sessionSecond) {} }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("This creates new encryption keys for the vault file and every attachment, and replaces the old ones. Your password stays the same. It can take a while if you have many attachments, so keep Mizzle open until it finishes. Copies or backups you made earlier are not affected and stay protected by the old keys.")
+            Text("This creates new encryption keys for the vault file and every attachment, and replaces the old ones. Your password stays the same. It can take a while if you have many attachments, so keep Mizzle Vault open until it finishes. Copies or backups you made earlier are not affected and stay protected by the old keys.")
         }
     }
 
@@ -16490,7 +16565,7 @@ struct ContentView: View {
                     onCopy: { ClipboardGuard.shared.write($0) }
                 )
             }
-            Text("Filled in from this unlocked session. Copy puts it on the clipboard, which is cleared when Mizzle locks or quits.")
+            Text("Filled in from this unlocked session. Copy puts it on the clipboard, which is cleared when Mizzle Vault locks or quits.")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
 
@@ -17153,7 +17228,7 @@ struct ContentView: View {
 
     /// Creates (or replaces) the decoy vault. Only possible from the real vault.
     private func setDecoy(_ decoyPassword: String, completion: @escaping (String?) -> Void) {
-        guard !VaultSession.shared.decoyMode, !isSaving else { completion("Mizzle is busy. Try again in a moment."); return }
+        guard !VaultSession.shared.decoyMode, !isSaving else { completion("Mizzle Vault is busy. Try again in a moment."); return }
         guard decoyPassword != sessionPassword else {
             completion("The decoy password must be different from your real password.")
             return
@@ -17184,7 +17259,7 @@ struct ContentView: View {
 
     /// Removes the decoy vault: its slot in the file is replaced by random bytes.
     private func removeDecoy(completion: @escaping (String?) -> Void) {
-        guard !VaultSession.shared.decoyMode, !isSaving else { completion("Mizzle is busy. Try again in a moment."); return }
+        guard !VaultSession.shared.decoyMode, !isSaving else { completion("Mizzle Vault is busy. Try again in a moment."); return }
         var updated = content
         updated.decoyOn = false
         let password = sessionPassword
@@ -17462,13 +17537,13 @@ struct ContentView: View {
         // Shortcuts that work from any app, and earlier passwords
         out.append(Item(status: quickLockHotKey ? .good : .off,
                         title: quickLockHotKey ? "Quick-lock shortcut is on" : "Quick-lock shortcut is off",
-                        detail: quickLockHotKey ? "\(QuickLockHotKey.label) locks Mizzle at once from any app."
-                                                : "You can't lock Mizzle from another app with a key press. You can turn it on in Settings.",
+                        detail: quickLockHotKey ? "\(QuickLockHotKey.label) locks Mizzle Vault at once from any app."
+                                                : "You can't lock Mizzle Vault from another app with a key press. You can turn it on in Settings.",
                         action: quickLockHotKey ? nil : .settings, actionLabel: "Settings\u{2026}"))
         out.append(Item(status: quickCaptureHotKey ? .good : .off,
                         title: quickCaptureHotKey ? "Quick-note shortcut is on" : "Quick-note shortcut is off",
-                        detail: quickCaptureHotKey ? "\(QuickCaptureHotKey.label) lets anyone at this Mac add a note while Mizzle is locked. The note is encrypted and can't be read until you unlock, but it does let someone add notes."
-                                                   : "Nobody can add a note while Mizzle is locked."))
+                        detail: quickCaptureHotKey ? "\(QuickCaptureHotKey.label) lets anyone at this Mac add a note while Mizzle Vault is locked. The note is encrypted and can't be read until you unlock, but it does let someone add notes."
+                                                   : "Nobody can add a note while Mizzle Vault is locked."))
         // Vaults (encrypted disk images)
         for v in Moffer.VaultStore.shared.vaults {
             var issues: [String] = []
@@ -17486,7 +17561,7 @@ struct ContentView: View {
             }
             if v.encryption == "AES-128" { issues.append("it uses AES-128 (AES-256 is stronger)") }
             if v.encryption == "AES-256" { good.append("AES-256") }
-            if content.diskVaultPasswords[v.id.uuidString] != nil { good.append("its password is kept in Mizzle") }
+            if content.diskVaultPasswords[v.id.uuidString] != nil { good.append("its password is kept in Mizzle Vault") }
             let goodText = good.isEmpty ? "" : "Good: " + good.joined(separator: ", ") + "."
             let detail = issues.isEmpty ? (goodText.isEmpty ? "Nothing to change." : goodText)
                                         : "Worth a look: " + issues.joined(separator: "; ") + "." + (goodText.isEmpty ? "" : " " + goodText)
@@ -17497,7 +17572,7 @@ struct ContentView: View {
         let closeAllOn = Moffer.Pref.closeAllHotKeyValue
         out.append(Item(status: closeAllOn ? .good : .off,
                         title: closeAllOn ? "Close-all-vaults shortcut is on" : "Close-all-vaults shortcut is off",
-                        detail: closeAllOn ? "\(Moffer.CloseAllHotKey.label) closes every vault at once from any app" + (Moffer.Pref.lockMizzleWithCloseAllValue ? ", and locks Mizzle too." : ".")
+                        detail: closeAllOn ? "\(Moffer.CloseAllHotKey.label) closes every vault at once from any app" + (Moffer.Pref.lockMizzleWithCloseAllValue ? ", and locks Mizzle Vault too." : ".")
                                            : "You can't close every vault with one key press. You can turn it on in Settings.",
                         action: closeAllOn ? nil : .settings, actionLabel: "Settings\u{2026}"))
         let keptHistory = content.entries.flatMap { $0 }.filter { !$0.passwordHistory.isEmpty }.count
@@ -17697,12 +17772,12 @@ struct ContentView: View {
     private func openExistingFile() {
         guard let url = pickExistingFile() else { return }
         guard Vault.looksLikeVault(url) else {
-            errorMessage = "That file doesn't look like a Mizzle file."
+            errorMessage = "That file doesn't look like a Mizzle Vault file."
             return
         }
 
         guard !isSaving else {
-            errorMessage = "Mizzle is still saving. Try again in a moment."
+            errorMessage = "Mizzle Vault is still saving. Try again in a moment."
             return
         }
         // Clear the currently unlocked vault before changing the global storage location.
@@ -17726,7 +17801,7 @@ struct ContentView: View {
         }
 
         guard !isSaving else {
-            errorMessage = "Mizzle is still saving. Try again in a moment."
+            errorMessage = "Mizzle Vault is still saving. Try again in a moment."
             return
         }
         // Lock and clear the old vault before changing the path used by all save/attachment operations.
@@ -17859,7 +17934,7 @@ struct ContentView: View {
         showDiscardAllConfirm = false
         mode = .locked
         if !lastChangesSaved {
-            errorMessage = "Mizzle locked, but your last changes could not be saved."
+            errorMessage = "Mizzle Vault locked, but your last changes could not be saved."
         }
     }
 
@@ -18511,7 +18586,7 @@ struct ContentView: View {
         tracker.last = Date()
         let panel = NSOpenPanel()
         panel.title = "Restore everything from an encrypted file"
-        panel.message = "Choose an encrypted .mzx file made with Mizzle. After the password you can restore everything from it."
+        panel.message = "Choose an encrypted .mzx file made with Mizzle Vault. After the password you can restore everything from it."
         panel.canChooseFiles = true
         panel.canChooseDirectories = false
         panel.allowsMultipleSelection = false
@@ -18531,7 +18606,7 @@ struct ContentView: View {
             exportSheet = .viewing(name: url.lastPathComponent, payload: payload)
             return nil
         } catch VaultError.badFile {
-            return "That file isn't a Mizzle encrypted export."
+            return "That file isn't a Mizzle Vault encrypted export."
         } catch {
             return "Wrong password, or the file is damaged."
         }
@@ -18656,7 +18731,7 @@ struct ContentView: View {
                 errorMessage = nil
                 showNotice("Moved \(result.moved.count) to \u{201C}\(vault.name)\u{201D} (folder \u{201C}From Mizzle\u{201D}). They are in Recently deleted here for a while.")
             } else {
-                errorMessage = "Moved \(result.moved.count) of \(infos.count). Not moved (still in Mizzle): " + result.failed.prefix(5).joined(separator: ", ") + "."
+                errorMessage = "Moved \(result.moved.count) of \(infos.count). Not moved (still in Mizzle Vault): " + result.failed.prefix(5).joined(separator: ", ") + "."
             }
         }
     }
@@ -18698,7 +18773,7 @@ struct ContentView: View {
             Rectangle().fill(Color(nsColor: .windowBackgroundColor))
             VStack(spacing: 8) {
                 Image(systemName: "lock.fill").font(.system(size: 36))
-                Text(lockWaiting ? "Locking as soon as the save finishes\u{2026}" : "Mizzle is in the background").font(.headline)
+                Text(lockWaiting ? "Locking as soon as the save finishes\u{2026}" : "Mizzle Vault is in the background").font(.headline)
             }
             .foregroundStyle(.secondary)
         }
@@ -18878,7 +18953,7 @@ struct ContentView: View {
                 onSetReadOnly: { on, done in
                     var updated = content
                     updated.readOnlyAccess = on
-                    if isSaving { done("Mizzle is still saving. Try again in a moment."); return }
+                    if isSaving { done("Mizzle Vault is still saving. Try again in a moment."); return }
                     let password = sessionPassword
                     let second = sessionSecond
                     // Reports a failed save under the tick box, and checks the file really has the setting.
@@ -18889,7 +18964,7 @@ struct ContentView: View {
                                 if let check, check.readOnlyAccess == on {
                                     done(nil)
                                 } else if check == nil {
-                                    done("Saved, but Mizzle could not read the file back to check it.")
+                                    done("Saved, but Mizzle Vault could not read the file back to check it.")
                                 } else {
                                     done("Not saved: the file on disk does not have this setting.")
                                 }
@@ -21619,8 +21694,8 @@ struct MenuContent: View {
             lines.append("Last backup: " + backed.formatted(date: .abbreviated, time: .shortened))
         }
         if Pref.touchIDValue && TouchIDStore.has(vault.id) { lines.append("Touch ID: on") }
-        if MizzleLink.savedPassword(vault.id) != nil { lines.append("Password: kept in Mizzle") }
-        if vault.openWithMizzle == true { lines.append("Opens when Mizzle unlocks") }
+        if MizzleLink.savedPassword(vault.id) != nil { lines.append("Password: kept in Mizzle Vault") }
+        if vault.openWithMizzle == true { lines.append("Opens when Mizzle Vault unlocks") }
         return lines
     }
 
@@ -21768,7 +21843,7 @@ enum Actions {
             store.open(vault, password: saved) { error in
                 guard let error else { return }
                 if error == "Wrong password." {
-                    openWithPassword(vault, note: "The password kept in Mizzle didn't work (was it changed?). Type the password; tick the box to keep the new one.")
+                    openWithPassword(vault, note: "The password kept in Mizzle Vault didn't work (was it changed?). Type the password; tick the box to keep the new one.")
                 } else {
                     showError(error)
                 }
@@ -21880,7 +21955,7 @@ enum Actions {
                         Notify.list(result.closed) + " closed because " + reason + ".")
         }
         if !result.stuck.isEmpty {
-            Notify.post("A vault is still open", Notify.list(result.stuck) + " could not be closed. Close it from Mizzle's menu bar menu.")
+            Notify.post("A vault is still open", Notify.list(result.stuck) + " could not be closed. Close it from Mizzle Vault's menu bar menu.")
         }
     }
 
@@ -22145,7 +22220,7 @@ struct CreateVaultView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("New encrypted vault").font(.headline)
-            Text("macOS makes an encrypted disk image (AES-256). Mizzle never stores the password.")
+            Text("macOS makes an encrypted disk image (AES-256). Mizzle Vault never stores the password.")
                 .font(.callout).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
 
@@ -22207,7 +22282,7 @@ struct CreateVaultView: View {
 
             Toggle("Open it when it's made", isOn: $openWhenMade).toggleStyle(.checkbox)
             if MizzleLink.canSave() {
-                Toggle("Keep the password in Mizzle (opens without typing while Mizzle is unlocked)", isOn: $keepInMizzle)
+                Toggle("Keep the password in Mizzle Vault (opens without typing while Mizzle Vault is unlocked)", isOn: $keepInMizzle)
                     .toggleStyle(.checkbox)
             }
 
@@ -22339,7 +22414,7 @@ struct OpenVaultView: View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Open \u{201C}\(vault.name)\u{201D}").font(.headline)
             Text(Pref.hiddenOpenValue
-                 ? "Enter the vault's password. It opens out of sight: use Manage vaults > Show in Finder in Mizzle's menu bar menu to get to it."
+                 ? "Enter the vault's password. It opens out of sight: use Manage vaults > Show in Finder in Mizzle Vault's menu bar menu to get to it."
                  : "Enter the vault's password. It then appears in Finder's sidebar like a drive.")
                 .font(.callout).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -22351,10 +22426,10 @@ struct OpenVaultView: View {
             Toggle("Open read-only (nothing in it can be changed)", isOn: $readOnly)
                 .toggleStyle(.checkbox)
             if mizzleOffered {
-                Toggle("Keep this password in Mizzle (opens without typing while Mizzle is unlocked)", isOn: $keepInMizzle)
+                Toggle("Keep this password in Mizzle Vault (opens without typing while Mizzle Vault is unlocked)", isOn: $keepInMizzle)
                     .toggleStyle(.checkbox)
             } else {
-                Text("Unlock Mizzle to keep this password there, so the vault opens without typing.")
+                Text("Unlock Mizzle Vault to keep this password there, so the vault opens without typing.")
                     .font(.caption).foregroundStyle(.secondary)
             }
             if touchIDOffered {
@@ -22705,7 +22780,7 @@ struct ChangePasswordView: View {
                 .fixedSize(horizontal: false, vertical: true)
             PasswordField(title: "Current password", text: $old, reveal: $reveal)
             if wasKeptInMizzle {
-                Text("Filled in from Mizzle. The new password will be kept in Mizzle instead.")
+                Text("Filled in from Mizzle Vault. The new password will be kept in Mizzle Vault instead.")
                     .font(.caption).foregroundStyle(.secondary)
             }
             Divider()
@@ -22821,10 +22896,10 @@ struct SettingsView: View {
                             Toggle("Back up automatically", isOn: Binding(
                                 get: { store.vault(vault.id)?.autoBackup ?? false },
                                 set: { store.setAutoBackup(vault.id, $0) }))
-                            Toggle("Open when Mizzle starts", isOn: Binding(
+                            Toggle("Open when Mizzle Vault starts", isOn: Binding(
                                 get: { store.vault(vault.id)?.openAtStart ?? false },
                                 set: { store.setOpenAtStart(vault.id, $0) }))
-                            Toggle("Open when Mizzle unlocks", isOn: Binding(
+                            Toggle("Open when Mizzle Vault unlocks", isOn: Binding(
                                 get: { store.vault(vault.id)?.openWithMizzle ?? false },
                                 set: { store.setOpenWithMizzle(vault.id, $0) }))
                         }
@@ -22845,7 +22920,7 @@ struct SettingsView: View {
                     }
                     if vault.id != store.vaults.last?.id { Divider() }
                 }
-                Text("A shortcut opens the vault (password or Touch ID) or closes it if it's open, from any app. \u{201C}Open when Mizzle starts\u{201D} asks for each vault right after Mizzle opens. \u{201C}Open when Mizzle unlocks\u{201D} opens it without asking, using its password kept in Mizzle (tick \u{201C}Keep this password in Mizzle\u{201D} once when opening it).")
+                Text("A shortcut opens the vault (password or Touch ID) or closes it if it's open, from any app. \u{201C}Open when Mizzle Vault starts\u{201D} asks for each vault right after Mizzle Vault opens. \u{201C}Open when Mizzle Vault unlocks\u{201D} opens it without asking, using its password kept in Mizzle Vault (tick \u{201C}Keep this password in Mizzle Vault\u{201D} once when opening it).")
                     .font(.caption).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -22879,7 +22954,7 @@ struct SettingsView: View {
                     Spacer()
                     Button("Choose\u{2026}", action: chooseBackupFolder)
                 }
-                Text("Tick \u{201C}Back up automatically\u{201D} for each vault above. A vault is backed up while it is closed, as \u{201C}name auto-backup date\u{201D}, and older automatic backups in that folder are deleted (your own backups are left alone). If the folder is on a drive that isn't plugged in, Mizzle tries again later. Backups stay encrypted.")
+                Text("Tick \u{201C}Back up automatically\u{201D} for each vault above. A vault is backed up while it is closed, as \u{201C}name auto-backup date\u{201D}, and older automatic backups in that folder are deleted (your own backups are left alone). If the folder is on a drive that isn't plugged in, Mizzle Vault tries again later. Backups stay encrypted.")
                     .font(.caption).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -23026,11 +23101,11 @@ struct SettingsView: View {
     }
 
     private var withMizzle: some View {
-        GroupBox("Together with Mizzle") {
+        GroupBox("Together with Mizzle Vault") {
             VStack(alignment: .leading, spacing: 8) {
-                Toggle("When Mizzle locks, close all vaults", isOn: $closeWithMizzle)
-                Toggle("\(CloseAllHotKey.label) also locks Mizzle", isOn: $lockMizzleWithCloseAll)
-                Text("Mizzle locking (Lock button, \u{2303}\u{2325}\u{2318}L, auto-lock, sleep, closing its window) closes vaults gently: a vault with a file in use stays open and you get a notification. \(CloseAllHotKey.label) closes them even if a file is in use.")
+                Toggle("When Mizzle Vault locks, close all vaults", isOn: $closeWithMizzle)
+                Toggle("\(CloseAllHotKey.label) also locks Mizzle Vault", isOn: $lockMizzleWithCloseAll)
+                Text("Mizzle Vault locking (Lock button, \u{2303}\u{2325}\u{2318}L, auto-lock, sleep, closing its window) closes vaults gently: a vault with a file in use stays open and you get a notification. \(CloseAllHotKey.label) closes them even if a file is in use.")
                     .font(.caption).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -23047,12 +23122,12 @@ struct SettingsView: View {
                 helpRow("\u{2303}\u{2325}\u{2318}1 to 9", "Opens or closes the vault you gave that shortcut (Your vaults, above)")
                 helpRow("Click a vault", "Opens it (password or Touch ID), or closes it if it is open. The menu shows how long it has been open")
                 helpRow("Manage vaults", "Details (size, last opened, last backup), back up, check for damage, change password, rename, change size, reclaim space, show the file, remove or trash")
-                helpRow("Before opening", "Mizzle warns about cloud sync conflict copies and pieces that aren't downloaded yet")
+                helpRow("Before opening", "Mizzle Vault warns about cloud sync conflict copies and pieces that aren't downloaded yet")
                 Divider()
                 Text("Keep vaults safe: close a vault before shutting the lid, never open the same vault on two Macs at once, and keep a backup copy somewhere else (Manage vaults > Back up to\u{2026}). If you forget a vault's password, nobody can open it.")
                     .font(.caption).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
-                Text("Vaults use no encryption of Mizzle's own: macOS makes, opens and closes them (the same as Disk Utility). The vaults are listed in Mizzle's menu bar menu, so keep that icon switched on in Mizzle's settings.")
+                Text("Vaults use no encryption of Mizzle Vault's own: macOS makes, opens and closes them (the same as Disk Utility). The vaults are listed in Mizzle Vault's menu bar menu, so keep that icon switched on in Mizzle Vault's settings.")
                     .font(.caption).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -23139,7 +23214,7 @@ enum Runtime {
         let due = store.vaults.filter { $0.openWithMizzle == true && store.exists($0) && !store.isOpen($0) && !store.isWorking($0) }
         for vault in due {
             guard let password = MizzleLink.savedPassword(vault.id) else {
-                Notify.post("Vault not opened", Notify.list([vault.name]) + " is set to open when Mizzle unlocks, but its password isn't kept in Mizzle yet. Open it once from the menu and tick \u{201C}Keep this password in Mizzle\u{201D}.")
+                Notify.post("Vault not opened", Notify.list([vault.name]) + " is set to open when Mizzle Vault unlocks, but its password isn't kept in Mizzle Vault yet. Open it once from the menu and tick \u{201C}Keep this password in Mizzle Vault\u{201D}.")
                 continue
             }
             let path = vault.path
@@ -23154,7 +23229,7 @@ enum Runtime {
                     }
                     store.open(vault, password: password) { error in
                         guard let error else { return }
-                        Notify.post("Vault not opened", Notify.list([vault.name]) + ": " + (error == "Wrong password." ? "the password kept in Mizzle didn't work." : error))
+                        Notify.post("Vault not opened", Notify.list([vault.name]) + ": " + (error == "Wrong password." ? "the password kept in Mizzle Vault didn't work." : error))
                     }
                 }
             }
@@ -23176,7 +23251,7 @@ enum Runtime {
         guard store.anyOpen, store.working.isEmpty else { return }      // nothing open, or already closing
         store.closeAll(force: false) { result in
             if !result.stuck.isEmpty {
-                Notify.post("A vault is still open", Notify.list(result.stuck) + " stayed open when Mizzle locked, because a file in it is in use.")
+                Notify.post("A vault is still open", Notify.list(result.stuck) + " stayed open when Mizzle Vault locked, because a file in it is in use.")
             }
         }
     }
@@ -23196,7 +23271,7 @@ enum Runtime {
         case .alertFirstButtonReturn:
             let result = store.closeAllNow(force: false)
             if !result.stuck.isEmpty {
-                Actions.showError(Notify.list(result.stuck) + " is still in use, so it was left open. Close the file that is using it, then close the vault from Mizzle's menu bar menu.")
+                Actions.showError(Notify.list(result.stuck) + " is still in use, so it was left open. Close the file that is using it, then close the vault from Mizzle Vault's menu bar menu.")
                 return .terminateCancel
             }
             return .terminateNow
@@ -23230,7 +23305,7 @@ enum Runtime {
                     let start = Notify.list([vault.name])
                     DispatchQueue.global(qos: .utility).async {
                         let apps = mount.map { Blockers.apps(using: $0) } ?? []
-                        Notify.post("A vault is still open", start + " could not be closed after \(minutes) idle minutes because a file in it is in use." + Blockers.sentence(apps) + " Mizzle will keep trying.")
+                        Notify.post("A vault is still open", start + " could not be closed after \(minutes) idle minutes because a file in it is in use." + Blockers.sentence(apps) + " Mizzle Vault will keep trying.")
                     }
                 }
             }
@@ -23254,7 +23329,7 @@ enum Runtime {
                     let start = Notify.list([vault.name])
                     DispatchQueue.global(qos: .utility).async {
                         let apps = mount.map { Blockers.apps(using: $0) } ?? []
-                        Notify.post("A vault is still open", start + " reached its time limit but a file in it is in use." + Blockers.sentence(apps) + " Mizzle will keep trying.")
+                        Notify.post("A vault is still open", start + " reached its time limit but a file in it is in use." + Blockers.sentence(apps) + " Mizzle Vault will keep trying.")
                     }
                 }
             }
