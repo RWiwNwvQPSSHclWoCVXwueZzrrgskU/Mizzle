@@ -1,6 +1,55 @@
-## Mizzle Vault 1.2
+## Mizzle Vault 1.3
 
 A private vault for your whole digital life — encrypted on your Mac, and nowhere else. No cloud, no accounts, nothing synced.
+
+### New in 1.3
+
+- **Attachments, all in one place.** A new page in the sidebar lists every attachment in every store. Search it, show one
+  type or one store, sort by name, type, size or store, and preview, export, move or remove from there.
+- **Restoring can't leave you worse off.** Attachments and photos go back first and the vault file last, in one step. If
+  anything goes wrong, your vault is put back exactly as it was.
+- **Backups are checked before they are used.** A full backup lists what is in it, and every backup's files are looked up
+  before anything is restored, so you are warned if some are missing. A damaged vault file is refused.
+- **Verify opens every file** in the backup, so it finds damaged attachments and photos, not only missing ones.
+- **Backups say what is missing.** If the vault lists an attachment or photo that can't be found, you are told, instead of
+  the backup looking complete. This goes for **Back up photos** too.
+- **A damaged file never replaces a good one,** when backing up or when restoring. If a file here and the one in the
+  backup differ, both are kept until you unlock, then the one that opens is used. So a damaged file is repaired from a
+  good backup, and a good file is never lost to a bad one.
+- **Automatic backups that fail** tell you the next time you open the vault. Choosing a new backup folder makes the next
+  backup due straight away.
+- **Recently deleted puts things back in the right place,** even if the store or album was renamed or moved since, or
+  another one has the same name. Undo in Photos no longer changes anything else in there.
+- **Journal links to stores** keep pointing at the right store when you reorder, duplicate or remove stores.
+- **Lost photo files can be repaired.** Add the original picture again and it goes back under the photo you already had,
+  with its album, caption and links.
+- **Photos only acts on what you can see.** Selected photos hidden by a search are never moved, removed or changed.
+- **Export all** leaves out pictures whose location can't be removed, and says so, like Export already did.
+- **From the Photos app** tells you if any pictures couldn't be copied.
+- **Cancel asks first** if you have changed a store or the Private page. Esc in the Find bar closes the bar, not the store.
+- **Undo replace** puts the text back after Replace all, and Replace all changes exactly the matches it counts.
+- **Importing passwords** says which columns are left out and how many logins you already have, and refuses a file that
+  would lose rows.
+- **Clearer warnings** when you remove, clear or replace a store, saying what is kept and what isn't.
+- **Moving your vault never replaces anything** already in the new place. Moving to another disk copies and checks
+  everything before the old files are deleted.
+
+### New in 1.2.1
+
+- **Quitting saves first.** Quit right after typing in Notes, Contacts, the Journal, the Wallet, Vehicles or Bookmarks,
+  and your last change is saved before Mizzle Vault closes. If it can't be saved, you are told and can choose not to quit.
+- **The Saved tick in Notes is honest.** It only shows once the note is really on the disk, and a change that couldn't be
+  saved is kept and tried again.
+- **Automatic locks look after open edits.** If saving a store fails as the vault locks, it is tried once more. The vault
+  always locks, and tells you if your edit couldn't be saved.
+- **A vault file changed by something else is never overwritten by itself.** If a cloud sync or another Mac changes the
+  file while the vault is open, locking and quitting leave it alone and put your last changes in a new file beside it,
+  ending in `unsaved-` and the date. Only you can choose to overwrite, and not unless the other version has been copied first.
+- **Clear all in Notes asks first,** and says how many notes will go, including any the search is hiding.
+- **Save all as text files** never replaces a file that is already in the folder.
+- **Coming back to a tool during a save** shows your latest changes, not an older list.
+
+Your vault, password and backups are unchanged.
 
 ### New in 1.2
 

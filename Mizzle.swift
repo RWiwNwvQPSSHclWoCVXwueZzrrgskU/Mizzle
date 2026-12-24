@@ -108,7 +108,8 @@
 // More in this version:
 //   Changed on disk: before every save Mizzle checks that the vault file is still the one it opened or last wrote.
 //     If a cloud sync or another Mac replaced it, nothing is overwritten until you choose to ("Overwrite with my
-//     version"); the other version is then kept beside the vault as "...conflict-<date>".
+//     version"); the other version is then kept beside the vault as "...conflict-<date>". Locking and quitting never
+//     overwrite it: your last changes go into "...unsaved-<date>" beside the vault instead.
 //   Version history: the previous text of a store is kept (last 25 versions, inside the vault) whenever it is changed
 //     or cleared. Store actions > Version history... restores one.
 //   Recently deleted: removed attachments (and the attachments of a removed store) stay for 30 days and can be
@@ -254,7 +255,6 @@ struct PhotoAlbum: Codable, Identifiable, Equatable {
 struct PhotoUndoSnapshot {
     var label: String
     var albums: [PhotoAlbum]
-    var trash: [TrashedAttachment]
 }
 
 /// Reading and tidying pictures: when they were taken, a fingerprint, location data and look-alike hashes.
@@ -569,6 +569,12 @@ struct PhotoGallerySheet: View {
         photos.filter { selection.contains($0.id) }
     }
 
+    /// The selected photos that can be seen now. A photo the search or album has hidden is never changed.
+    private var chosen: Set<UUID> { Set(selectedInfos.map(\.id)) }
+
+    /// What a photo's right-click menu and dragging act on: the selection if the photo is part of it.
+    private func targets(_ photo: AttachmentInfo) -> Set<UUID> { selection.contains(photo.id) ? chosen : [photo.id] }
+
     private func albumName(of photo: AttachmentInfo) -> String {
         albums.first(where: { $0.photos.contains(where: { $0.id == photo.id }) })?.name ?? ""
     }
@@ -794,7 +800,7 @@ struct PhotoGallerySheet: View {
     }
 
     private var allSelectedAreFavourites: Bool {
-        !selection.isEmpty && selectedInfos.allSatisfy { $0.favorite == true }
+        !selectedInfos.isEmpty && selectedInfos.allSatisfy { $0.favorite == true }
     }
 
     private var toolbar: some View {
@@ -825,43 +831,43 @@ struct PhotoGallerySheet: View {
                 }
                 Menu {
                     ForEach(albums) { album in
-                        Button(album.name) { onMove(selection, album.id); selection = [] }
+                        Button(album.name) { onMove(chosen, album.id); selection = [] }
                     }
                 } label: {
                     Label("Move to", systemImage: "arrow.right.square")
                 }
-                .disabled(selection.isEmpty || albums.count < 2 || busy)
+                .disabled(chosen.isEmpty || albums.count < 2 || busy)
                 Button {
                     if let first = photos.first(where: { selection.contains($0.id) }) { onOpen(first, photos) }
                 } label: {
                     Label("View", systemImage: "arrow.up.left.and.arrow.down.right")
                 }
-                .disabled(selection.isEmpty || busy)
+                .disabled(chosen.isEmpty || busy)
                 .help("Look at the selected photo full size. Use the left and right arrow keys to move between photos.")
                 Button {
-                    onSetFavorite(selection, !allSelectedAreFavourites)
+                    onSetFavorite(chosen, !allSelectedAreFavourites)
                 } label: {
                     Label(allSelectedAreFavourites ? "Unfavourite" : "Favourite",
                           systemImage: allSelectedAreFavourites ? "heart.slash" : "heart")
                 }
-                .disabled(selection.isEmpty || busy)
+                .disabled(chosen.isEmpty || busy)
                 Button {
-                    if selection.count == 1, let one = selectedInfos.first { detailsFor = one }
+                    if chosen.count == 1, let one = selectedInfos.first { detailsFor = one }
                 } label: {
                     Label("Details\u{2026}", systemImage: "text.alignleft")
                 }
-                .disabled(selection.count != 1 || busy)
+                .disabled(chosen.count != 1 || busy)
                 .help("Add a caption and tags to the selected photo.")
                 Button("Remove", role: .destructive) {
-                    onRemove(selection)
+                    onRemove(chosen)
                     selection = []
                 }
-                .disabled(selection.isEmpty || busy)
+                .disabled(chosen.isEmpty || busy)
                 Spacer(minLength: 0)
             }
             HStack(spacing: 8) {
                 Button("Export\u{2026}") { onExport(selectedInfos) }
-                    .disabled(selection.isEmpty || busy)
+                    .disabled(chosen.isEmpty || busy)
                     .help("Save copies of the selected photos. The copies are NOT encrypted.")
                 Button("Export all\u{2026}") { onExportAll() }
                     .disabled(allPhotos.isEmpty || busy)
@@ -872,7 +878,7 @@ struct PhotoGallerySheet: View {
                     let two = selectedInfos
                     if two.count == 2 { onCompare(two[0], two[1]) }
                 }
-                .disabled(selection.count != 2 || busy)
+                .disabled(chosen.count != 2 || busy)
                 .help("Select two photos to look at them side by side.")
                 Menu {
                     Button("Find duplicates") { onFindDuplicates() }
@@ -1010,14 +1016,14 @@ struct PhotoGallerySheet: View {
             }
         }
         .onDrag {
-            let ids = selection.contains(photo.id) ? selection : [photo.id]
+            let ids = targets(photo)
             return NSItemProvider(object: ("mizzle-photos:" + ids.map(\.uuidString).joined(separator: ",")) as NSString)
         }
         .contextMenu {
             Button("Open full screen viewer") { onOpen(photo, photos) }
             Button("Details\u{2026}") { detailsFor = photo }
             Button(photo.favorite == true ? "Remove from favourites" : "Add to favourites") {
-                onSetFavorite(selection.contains(photo.id) ? selection : [photo.id], photo.favorite != true)
+                onSetFavorite(targets(photo), photo.favorite != true)
             }
             if let album = currentAlbum, album.cover != photo.id {
                 Button("Use as album cover") { onSetCover(album.id, photo.id) }
@@ -1026,14 +1032,14 @@ struct PhotoGallerySheet: View {
             Menu("Move to album") {
                 ForEach(albums) { album in
                     Button(album.name) {
-                        onMove(selection.contains(photo.id) ? selection : [photo.id], album.id)
+                        onMove(targets(photo), album.id)
                         selection = []
                     }
                 }
             }
             Divider()
             Button("Remove", role: .destructive) {
-                onRemove(selection.contains(photo.id) ? selection : [photo.id])
+                onRemove(targets(photo))
                 selection = []
             }
         }
@@ -1175,7 +1181,10 @@ struct TrashedAttachment: Codable, Equatable, Identifiable {
     var info: AttachmentInfo
     var storeName: String
     var deletedAt: Date
+    var store: Int?          // where the store it came from is now; nil if that store is gone, or not known
+    var album: UUID?         // photos only: the album it came from
     var id: UUID { info.id }
+    var isPhoto: Bool { album != nil || storeName.hasPrefix("Photos: ") }
 }
 
 /// One two-factor code generator (a TOTP secret). Saved inside the encrypted vault.
@@ -1502,6 +1511,61 @@ struct VaultContent: Codable {
         return result
     }
 
+    /// Stores are known by their place in the list, so whenever they change places the journal's links and
+    /// "Recently deleted" are changed to match. `map` gives a store's new place, or nil if it is gone.
+    mutating func storesMoved(_ map: (Int) -> Int?) {
+        for i in journal.indices where !journal[i].linkedStores.isEmpty {
+            journal[i].linkedStores = journal[i].linkedStores.compactMap(map)
+        }
+        for i in trash.indices { trash[i].store = trash[i].store.flatMap(map) }
+    }
+
+    /// Puts removed attachments and photos back where they came from. Returns how many.
+    mutating func restoreFromTrash(_ ids: [UUID], fallback: Int) -> Int {
+        var restored = 0
+        for id in ids {
+            guard let position = trash.firstIndex(where: { $0.id == id }) else { continue }
+            let item = trash.remove(at: position)
+            restored += 1
+            if item.isPhoto {
+                // Back into its album, even if that was renamed since. Items removed by older versions only have its name.
+                let name = item.storeName.hasPrefix("Photos: ") ? String(item.storeName.dropFirst("Photos: ".count)) : item.storeName
+                if let a = albums.firstIndex(where: { $0.id == item.album }) ?? albums.firstIndex(where: { $0.name == name }) {
+                    albums[a].photos.append(item.info)
+                } else {
+                    albums.append(PhotoAlbum(id: item.album ?? UUID(), name: name, photos: [item.info]))
+                }
+                continue
+            }
+            // Back into its store, wherever that is now; then one with the same name; then the store that is open.
+            let place = item.store.flatMap { files.indices.contains($0) ? $0 : nil } ?? names.firstIndex(of: item.storeName) ?? fallback
+            files[place].append(item.info)
+        }
+        return restored
+    }
+
+    /// The albums as they were in `old`, for Undo. Photos in "Recently deleted" come back out of it, and nothing else in
+    /// there is touched. Photos that have arrived since stay. Only photos deleted for good are left out.
+    mutating func undoAlbums(_ old: [PhotoAlbum]) {
+        let before = Set(old.flatMap { $0.photos }.map(\.id))
+        let existing = Set(albums.flatMap { $0.photos }.map(\.id)).union(trash.map(\.id))
+        let arrived = albums.map { album -> PhotoAlbum in
+            var a = album
+            a.photos.removeAll { before.contains($0.id) }
+            return a
+        }
+        albums = old.map { album in
+            var a = album
+            a.photos.removeAll { !existing.contains($0.id) }
+            return a
+        }
+        for album in arrived where !album.photos.isEmpty {
+            if let i = albums.firstIndex(where: { $0.id == album.id }) { albums[i].photos += album.photos } else { albums.append(album) }
+        }
+        let back = Set(albums.flatMap { $0.photos }.map(\.id))
+        trash.removeAll { back.contains($0.id) }
+    }
+
     /// Adds an empty store at the end. Returns false if the vault already has the most stores allowed.
     mutating func addStore() -> Bool {
         guard names.count < Self.maxTabCount else { return false }
@@ -1528,6 +1592,7 @@ struct VaultContent: Codable {
         for info in files[index] {
             trash.append(TrashedAttachment(info: info, storeName: names[index], deletedAt: now))
         }
+        storesMoved { $0 == index ? nil : ($0 > index ? $0 - 1 : $0) }
         names.remove(at: index)
         texts.remove(at: index)
         files.remove(at: index)
@@ -1546,6 +1611,11 @@ struct VaultContent: Codable {
         let expired = trash.filter { now.timeIntervalSince($0.deletedAt) > limit }.map(\.id)
         trash.removeAll { expired.contains($0.id) }
         return expired
+    }
+
+    /// Every attachment, photo and wallet picture the vault lists, "Recently deleted" ones included.
+    var storedFiles: [AttachmentInfo] {
+        files.flatMap { $0 } + albums.flatMap { $0.photos } + wallet.flatMap { $0.images } + trash.map { $0.info }
     }
 
     /// Returns a copy that also remembers the previous text of every store whose text differs from `old`.
@@ -1678,50 +1748,115 @@ enum Vault {
         photosFolder.appendingPathComponent("\(id.uuidString).mzthumb")
     }
 
-    /// Moves the saved file (and its attachments folder) to a new place and remembers the new location.
+    enum MoveError: LocalizedError {
+        case taken(String), copyFailed
+        var errorDescription: String? {
+            switch self {
+            case .taken(let name): return "There is already something called \u{201C}\(name)\u{201D} there. Choose another name or folder, so nothing is overwritten."
+            case .copyFailed: return "The copy in the new place didn\u{2019}t match, so nothing was moved."
+            }
+        }
+    }
+
+    /// The vault file and everything that belongs to it, by the name each one ends with ("" is the vault file itself).
+    private static var vaultParts: [String] {
+        ["", "attachments", "photos"] + (1...backupCount).map { $0 <= 1 ? "backup" : "backup\($0)" }
+    }
+
+    /// Moves the vault file, its folders and its backups to a new place and remembers the new location.
+    /// Nothing that is already in the new place is replaced. On the same disk they are moved, and put back if one of them
+    /// can't be. To another disk everything is copied and checked first, and the old files are only deleted after that.
     static func moveFile(to newURL: URL) throws {
         let oldURL = fileURL
         if oldURL.standardizedFileURL == newURL.standardizedFileURL { return }
+        try movePieces(from: oldURL, to: newURL, sameDisk: sameDisk(oldURL, newURL.deletingLastPathComponent())) { setLocation(newURL) }
+    }
+
+    /// `inPlace` runs once everything is in the new place, before any old file is deleted.
+    static func movePieces(from oldURL: URL, to newURL: URL, sameDisk: Bool, inPlace: () -> Void) throws {
         let fm = FileManager.default
-        let oldFolder = folder(forFile: oldURL)
-        let newFolder = folder(forFile: newURL)
+        func piece(_ url: URL, _ part: String) -> URL {
+            switch part {
+            case "": return url
+            case "attachments": return folder(forFile: url)
+            case "photos": return photosFolder(forFile: url)
+            default: return url.appendingPathExtension(part)
+            }
+        }
+        for part in vaultParts where fm.fileExists(atPath: piece(newURL, part).path) {
+            throw MoveError.taken(piece(newURL, part).lastPathComponent)
+        }
         try fm.createDirectory(at: newURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-        if fm.fileExists(atPath: newURL.path) {
-            try fm.removeItem(at: newURL)
-        }
-        let hasFolder = fm.fileExists(atPath: oldFolder.path)
-        if hasFolder {
-            if fm.fileExists(atPath: newFolder.path) { try fm.removeItem(at: newFolder) }
-            try fm.moveItem(at: oldFolder, to: newFolder)
-        }
-        let oldPhotos = photosFolder(forFile: oldURL)
-        let newPhotos = photosFolder(forFile: newURL)
-        let hasPhotos = fm.fileExists(atPath: oldPhotos.path)
-        if hasPhotos {
+        // The vault file goes last, so it is never in the new place without its attachments and photos.
+        let parts = vaultParts.reversed().filter { fm.fileExists(atPath: piece(oldURL, $0).path) }
+        var made: [String] = []
+        if sameDisk {
             do {
-                if fm.fileExists(atPath: newPhotos.path) { try fm.removeItem(at: newPhotos) }
-                try fm.moveItem(at: oldPhotos, to: newPhotos)
+                for part in parts {
+                    try fm.moveItem(at: piece(oldURL, part), to: piece(newURL, part))
+                    made.append(part)
+                }
             } catch {
-                if hasFolder { try? fm.moveItem(at: newFolder, to: oldFolder) }
+                for part in made.reversed() { try? fm.moveItem(at: piece(newURL, part), to: piece(oldURL, part)) }
                 throw error
             }
+            inPlace()
+            return
         }
         do {
-            try fm.moveItem(at: oldURL, to: newURL)
-            for n in 1...backupCount {                           // the backups travel with the vault file
-                let oldBackup = oldURL.appendingPathExtension(n <= 1 ? "backup" : "backup\(n)")
-                let newBackup = newURL.appendingPathExtension(n <= 1 ? "backup" : "backup\(n)")
-                if fm.fileExists(atPath: oldBackup.path) {
-                    try? fm.removeItem(at: newBackup)
-                    try? fm.moveItem(at: oldBackup, to: newBackup)
-                }
+            for part in parts {
+                made.append(part)
+                try fm.copyItem(at: piece(oldURL, part), to: piece(newURL, part))
+                guard try sameFiles(piece(oldURL, part), piece(newURL, part)) else { throw MoveError.copyFailed }
             }
         } catch {
-            if hasFolder { try? fm.moveItem(at: newFolder, to: oldFolder) }   // put things back as they were
-            if hasPhotos { try? fm.moveItem(at: newPhotos, to: oldPhotos) }
+            for part in made { try? fm.removeItem(at: piece(newURL, part)) }       // only what was just copied
             throw error
         }
-        setLocation(newURL)
+        inPlace()
+        for part in vaultParts { try? fm.removeItem(at: piece(oldURL, part)) }
+    }
+
+    /// The folder itself, or the nearest one above it that is already there.
+    private static func existingFolder(_ url: URL) -> URL {
+        var folder = url
+        while !FileManager.default.fileExists(atPath: folder.path), folder.pathComponents.count > 1 { folder.deleteLastPathComponent() }
+        return folder
+    }
+
+    private static func sameDisk(_ a: URL, _ b: URL) -> Bool {
+        guard let x = (try? a.resourceValues(forKeys: [.volumeIdentifierKey]))?.volumeIdentifier,
+              let y = (try? existingFolder(b).resourceValues(forKeys: [.volumeIdentifierKey]))?.volumeIdentifier else { return false }
+        return x.isEqual(y)
+    }
+
+    /// A file's size, or -1 if it isn't there.
+    static func fileSize(_ url: URL) -> Int {
+        ((try? FileManager.default.attributesOfItem(atPath: url.path))?[.size] as? NSNumber)?.intValue ?? -1
+    }
+
+    /// Whether two files, or every file in two folders, have the same size.
+    private static func sameFiles(_ a: URL, _ b: URL) throws -> Bool { try fileSizes(a) == fileSizes(b) }
+
+    /// The size of every file in a folder, by its path inside the folder. A single file is listed as "".
+    /// Throws if any part of the folder can't be read.
+    static func fileSizes(_ url: URL) throws -> [String: Int] {
+        let fm = FileManager.default
+        var isFolder: ObjCBool = false
+        guard fm.fileExists(atPath: url.path, isDirectory: &isFolder) else { return [:] }
+        func size(_ path: String) throws -> Int { (try fm.attributesOfItem(atPath: path)[.size] as? NSNumber)?.intValue ?? -1 }
+        guard isFolder.boolValue else { return ["": try size(url.path)] }
+        var found: [String: Int] = [:]
+        func look(_ inside: String) throws {
+            let here = inside.isEmpty ? url.path : url.path + "/" + inside
+            for name in try fm.contentsOfDirectory(atPath: here) where name != ".DS_Store" {
+                let relative = inside.isEmpty ? name : inside + "/" + name
+                let kind = try fm.attributesOfItem(atPath: here + "/" + name)[.type] as? FileAttributeType
+                if kind == .typeDirectory { try look(relative) } else if kind == .typeRegular { found[relative] = try size(here + "/" + name) }
+            }
+        }
+        try look("")
+        return found
     }
 
     // MARK: Attachment files
@@ -2152,7 +2287,8 @@ enum Vault {
         let scratch = fm.temporaryDirectory.appendingPathComponent("MizzleExport-" + UUID().uuidString, isDirectory: true)
         try fm.createDirectory(at: scratch, withIntermediateDirectories: true)
         defer { try? fm.removeItem(at: scratch) }
-        let made = try BackupManager.runFull(into: scratch, includeSettings: includeSettings, hasKeyfile: hasKeyfile)
+        let made = try BackupManager.runFull(into: scratch, includeSettings: includeSettings, hasKeyfile: hasKeyfile,
+                                             expected: content.storedFiles)
 
         var files: [(url: URL, rel: String)] = []
         let basePath = made.folder.standardizedFileURL.path
@@ -2284,6 +2420,7 @@ enum Vault {
         var content: VaultContent
         var added: Int
         var message: String?
+        var repaired = 0        // photos already in the vault whose lost or damaged file was put back
     }
 
     /// Reads the chosen files, encrypts each one into the attachments folder, then saves the updated
@@ -2365,6 +2502,7 @@ enum Vault {
         var written: [UUID] = []
         var skipped: [String] = []
         var knownHashes = Set(updated.albums.flatMap { $0.photos }.compactMap { $0.hash })
+        var repaired = 0
         let now = Date()
         let limitText = ByteCountFormatter.string(fromByteCount: Int64(VaultContent.maxTotalBytes), countStyle: .file)
         for url in files {
@@ -2390,6 +2528,20 @@ enum Vault {
                 }
                 let meta = PhotoMeta.read(data)
                 if knownHashes.contains(meta.hash) {
+                    // The same picture is listed already. If its own file is lost or damaged, this puts it back under
+                    // the same id, so its album, caption and links stay as they are.
+                    let lost = updated.albums.flatMap { $0.photos }.filter { photo in
+                        photo.hash == meta.hash && !written.contains(photo.id)
+                            && (try? readBlob(id: photo.id, keyData: updated.attachmentKey))?.count != photo.size
+                    }
+                    if !lost.isEmpty {
+                        for photo in lost {
+                            try writeBlob(data, id: photo.id, keyData: updated.attachmentKey, photo: true)
+                            try? writeThumb(thumbnail, id: photo.id, keyData: updated.attachmentKey)
+                            repaired += 1
+                        }
+                        continue
+                    }
                     skipped.append("\(name) (already in your photos)")
                     continue
                 }
@@ -2415,7 +2567,7 @@ enum Vault {
         }
         guard !written.isEmpty else {
             return ImportResult(content: base, added: 0,
-                                message: skipped.isEmpty ? nil : "Not added: " + skipped.joined(separator: ", "))
+                                message: skipped.isEmpty ? nil : "Not added: " + skipped.joined(separator: ", "), repaired: repaired)
         }
         do {
             try save(content: updated, password: password, second: second)
@@ -2424,7 +2576,7 @@ enum Vault {
             return ImportResult(content: base, added: 0, message: "Could not save: \(error.localizedDescription)")
         }
         return ImportResult(content: updated, added: written.count,
-                            message: skipped.isEmpty ? nil : "Not added: " + skipped.joined(separator: ", "))
+                            message: skipped.isEmpty ? nil : "Not added: " + skipped.joined(separator: ", "), repaired: repaired)
     }
 
     /// Encrypts pictures for the wallet (card fronts, passport pages) and returns their details. The vault file is
@@ -2591,7 +2743,7 @@ enum Vault {
                 let old = base.trash[index].info
                 let data = try readBlob(id: old.id, keyData: base.attachmentKey)
                 let newID = UUID()
-                try writeBlob(data, id: newID, keyData: newKey, photo: base.trash[index].storeName.hasPrefix("Photos: "))
+                try writeBlob(data, id: newID, keyData: newKey, photo: base.trash[index].isPhoto)
                 copyThumb(from: old.id, to: newID, oldKey: base.attachmentKey, newKey: newKey)
                 created.append((old: old.id, new: newID))
                 updated.trash[index].info.id = newID
@@ -2640,7 +2792,7 @@ enum Vault {
             updated.files[target] = copies
             let now = Date()
             for info in base.files[target] {
-                updated.trash.append(TrashedAttachment(info: info, storeName: base.names[target], deletedAt: now))
+                updated.trash.append(TrashedAttachment(info: info, storeName: base.names[target], deletedAt: now, store: target))
             }
             updated = updated.recordingHistory(from: base)
             try save(content: updated, password: password, second: second)
@@ -3070,25 +3222,81 @@ enum Vault {
         return Data(HMAC<SHA256>.authenticationCode(for: Data(bytes), using: keyIDSecret))
     }
 
-    /// Keeps a copy of a vault file that is about to be overwritten even though it was changed by something else.
-    private static func keepConflictCopy(of url: URL) {
+    /// Writes a new file beside the vault, such as "mizzle.bin.conflict-<date>", and reads it back to be sure it arrived.
+    /// Never replaces a file. Throws if it isn't safely there.
+    @discardableResult
+    static func writeAside(_ data: Data, beside url: URL, kind: String) throws -> URL {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.dateFormat = "yyyyMMdd-HHmmss"
-        let copy = url.appendingPathExtension("conflict-" + formatter.string(from: Date()))
-        try? FileManager.default.copyItem(at: url, to: copy)
+        let name = kind + "-" + formatter.string(from: Date())
+        var file = url.appendingPathExtension(name)
+        var n = 2
+        while FileManager.default.fileExists(atPath: file.path) {
+            file = url.appendingPathExtension("\(name)-\(n)")
+            n += 1
+        }
+        try data.write(to: file, options: .withoutOverwriting)
+        guard try Data(contentsOf: file) == data else {
+            try? FileManager.default.removeItem(at: file)
+            throw VaultError.badFile
+        }
+        return file
+    }
+
+    /// The vault file if it is no longer the one Mizzle opened or last wrote; nil if it is the same, or gone.
+    /// Throws if it is there but can't be read, so a file nobody can check is never overwritten.
+    static func changedFile(at url: URL, known: Data?) throws -> Data? {
+        guard let known, FileManager.default.fileExists(atPath: url.path) else { return nil }
+        let onDisk = try Data(contentsOf: url)
+        return digest(onDisk) == known ? nil : onDisk
     }
 
     /// Encrypts all stores with the password(s) (and keyfile) and writes them to disk.
     /// If the file on disk is no longer the one Mizzle opened or last wrote (for example a cloud sync replaced it),
-    /// nothing is written and `changedOnDisk` is thrown, unless `force` is set. A forced save first keeps the other
-    /// version next to the vault file as "...conflict-<date>".
+    /// nothing is written and `changedOnDisk` is thrown, unless `force` is set. Only set it when the user has chosen to
+    /// overwrite. A forced save first keeps the other version next to the vault file as "...conflict-<date>", and
+    /// overwrites nothing if that copy can't be made.
     static func save(content: VaultContent, password: String, second: String? = nil, force: Bool = false,
                      decoy change: DecoyChange? = nil) throws {
         let session = VaultSession.shared
-        if session.readOnly { throw VaultError.readOnly }
         let url = fileURL
+        let (output, readOnlyTag) = try sealed(content: content, password: password, second: second, decoy: change)
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+
+        if let other = try changedFile(at: url, known: session.knownDigest) {
+            if !force { throw VaultError.changedOnDisk }
+            try writeAside(other, beside: url, kind: "conflict")
+        }
+
+        try output.write(to: url, options: .atomic)
+        session.readOnlyTag = readOnlyTag
+        session.knownDigest = digest(output)
+        var lenA = 0
+        for i in 9..<17 { lenA = (lenA << 8) | Int(output[output.startIndex + i]) }
+        let isV5 = output.prefix(4) == magic5 || output.prefix(4) == magic6
+        let tail = isV5 ? slotRLength : 0
+        session.setSlots(decoy: session.decoyMode, header: output.subdata(in: 0..<17),
+                         slotA: output.subdata(in: 17..<(17 + lenA)),
+                         slotB: output.subdata(in: (17 + lenA)..<(output.count - tail)),
+                         slotR: isV5 ? output.subdata(in: (output.count - tail)..<output.count) : nil)
+        ensureBackupExists()
+    }
+
+    /// Saves to a new file beside the vault, "...unsaved-<date>", and leaves the vault file alone. It opens with the
+    /// same password. For when the vault file was changed by something else and nobody can be asked.
+    static func saveAside(content: VaultContent, password: String, second: String? = nil) throws -> URL {
+        let output = try sealed(content: content, password: password, second: second, decoy: nil).output
+        return try writeAside(output, beside: fileURL, kind: "unsaved")
+    }
+
+    /// The encrypted vault file for `content`, not written anywhere yet.
+    private static func sealed(content: VaultContent, password: String, second: String?,
+                               decoy change: DecoyChange?) throws -> (output: Data, readOnlyTag: Data?) {
+        let session = VaultSession.shared
+        if session.readOnly { throw VaultError.readOnly }
         let output: Data
+        var readOnlyTag = session.readOnlyTag
         if session.decoyMode {
             // The decoy vault is open: only slot B is rewritten. Slot A (and slot R, if the file has one) is written back exactly as it was read.
             guard let header = session.savedHeader, let slotA = session.slotA else { throw VaultError.badFile }
@@ -3141,32 +3349,14 @@ enum Vault {
                     slotR = existing
                 } else {
                     slotR = try buildSlotR(vaultKey: key, second: second, keyfile: keyfile, rounds: rounds)
-                    session.readOnlyTag = tag
+                    readOnlyTag = tag
                 }
             } else {
-                session.readOnlyTag = nil
+                readOnlyTag = nil
             }
             output = header + slotA + slotB + slotR
         }
-        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-
-        if let known = session.knownDigest,
-           let onDisk = try? Data(contentsOf: url), digest(onDisk) != known {
-            if !force { throw VaultError.changedOnDisk }
-            keepConflictCopy(of: url)
-        }
-
-        try output.write(to: url, options: .atomic)
-        session.knownDigest = digest(output)
-        var lenA = 0
-        for i in 9..<17 { lenA = (lenA << 8) | Int(output[output.startIndex + i]) }
-        let isV5 = output.prefix(4) == magic5 || output.prefix(4) == magic6
-        let tail = isV5 ? slotRLength : 0
-        session.setSlots(decoy: session.decoyMode, header: output.subdata(in: 0..<17),
-                         slotA: output.subdata(in: 17..<(17 + lenA)),
-                         slotB: output.subdata(in: (17 + lenA)..<(output.count - tail)),
-                         slotR: isV5 ? output.subdata(in: (output.count - tail)..<output.count) : nil)
-        ensureBackupExists()
+        return (output, readOnlyTag)
     }
 
     /// Reads the file and decrypts it. Throws if a password is wrong. With `track` on (the default) the file's
@@ -3413,10 +3603,16 @@ enum CSVImport {
         var count = 0
         var totp: [TOTPEntry] = []
         var logins: [LoginDetails] = []
+        var ignored: [String] = []          // columns that hold something but have no place in a login entry
     }
 
+    /// Whether the last quoted cell is never closed. Everything after its first quote would be read as one long cell.
+    static func hasOpenQuote(_ text: String) -> Bool { read(text).open }
+
+    static func parse(_ text: String) -> [[String]] { read(text).rows }
+
     /// Reads comma-separated values: quoted cells, doubled quotes and line breaks inside quotes are handled.
-    static func parse(_ text: String) -> [[String]] {
+    private static func read(_ text: String) -> (rows: [[String]], open: Bool) {
         var rows: [[String]] = []
         var row: [String] = []
         var cell = ""
@@ -3453,7 +3649,7 @@ enum CSVImport {
             row.append(cell)
             rows.append(row)
         }
-        return rows
+        return (rows, inQuotes)
     }
 
     private static let titleNames = ["name", "title", "login_name", "account", "site"]
@@ -3462,6 +3658,12 @@ enum CSVImport {
     private static let passNames = ["password", "login_password", "pass"]
     private static let noteNames = ["note", "notes", "extra", "comments", "login_notes"]
     private static let otpNames = ["login_totp", "totp", "otpauth", "otp", "one-time password", "authenticator"]
+
+    /// How many of the logins are already in a store, with the same name, address, user name and password.
+    static func repeats(_ logins: [LoginDetails], in store: [LoginDetails]) -> Int {
+        let there = Set(store.map { [$0.title, $0.url, $0.username, $0.password] })
+        return logins.filter { there.contains([$0.title, $0.url, $0.username, $0.password]) }.count
+    }
 
     /// Turns the rows of a password manager export (Chrome, Bitwarden, 1Password, ...) into readable text.
     static func format(_ rows: [[String]]) -> Result {
@@ -3484,6 +3686,11 @@ enum CSVImport {
         }
 
         let body = recognised ? Array(rows.dropFirst()) : rows
+        if recognised {
+            let used = Set([t, u, n, p, o, otp].compactMap { $0 })
+            result.ignored = header.indices.filter { i in !used.contains(i) && body.contains { !cell($0, i).isEmpty } }
+                .map { header[$0].trimmingCharacters(in: .whitespaces).isEmpty ? "column \($0 + 1)" : header[$0].trimmingCharacters(in: .whitespaces) }
+        }
         for row in body {
             if row.allSatisfy({ $0.trimmingCharacters(in: .whitespaces).isEmpty }) { continue }
             if !recognised {
@@ -3996,21 +4203,22 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         let vaultReply = Moffer.Runtime.confirmQuit()
         if vaultReply != .terminateNow { return vaultReply }
         let gate = UnsavedGate.shared
-        guard gate.hasEdits() else { return .terminateNow }
-        switch gate.ask(verb: "quit") {
-        case .cancel:
-            return .terminateCancel
-        case .discard:
-            return .terminateNow
-        case .save:
-            var replied = false
-            let reply: (Bool) -> Void = { ok in
-                if !replied { replied = true; NSApp.reply(toApplicationShouldTerminate: ok) }
+        var saveEdits = false
+        if gate.hasEdits() {
+            switch gate.ask(verb: "quit") {
+            case .cancel: return .terminateCancel
+            case .discard: break
+            case .save: saveEdits = true
             }
-            gate.saveEdits({ reply(true) }, { reply(false) })
-            DispatchQueue.main.asyncAfter(deadline: .now() + 10) { reply(false) }     // never hang if the save stalls
-            return .terminateLater
         }
+        // The tools save by themselves a moment after you stop typing. Anything still waiting is written before quitting.
+        let request = QuitRequest(saveEdits: saveEdits)
+        NotificationCenter.default.post(name: .mizzleSaveBeforeQuit, object: request)
+        if let quit = request.answer { return quit ? .terminateNow : .terminateCancel }
+        if !request.received && !saveEdits && UnsavedSheets.shared.isEmpty { return .terminateNow }
+        request.macIsWaiting = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 10) { request.stalled() }      // never hang if the save stalls
+        return .terminateLater
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -7014,6 +7222,7 @@ enum ToolSheet: Identifiable {
     case contacts
     case vehicles
     case bookmarks
+    case attachments
     case securityCheck
     case about
 
@@ -7040,6 +7249,7 @@ enum ToolSheet: Identifiable {
         case .contacts: return "contacts"
         case .vehicles: return "vehicles"
         case .bookmarks: return "bookmarks"
+        case .attachments: return "attachments"
         case .securityCheck: return "securityCheck"
         case .about: return "about"
         }
@@ -7450,6 +7660,14 @@ struct PhotosAppPicker: ViewModifier {
                         let ext = item.supportedContentTypes.first?.preferredFilenameExtension ?? "jpg"
                         let url = folder.appendingPathComponent("Photos \(n + 1).\(ext)")
                         if (try? data.write(to: url)) != nil { urls.append(url) }
+                    }
+                    let failed = picked.count - urls.count
+                    if failed > 0 {
+                        let alert = NSAlert()
+                        alert.messageText = "\(failed) of \(picked.count) picture\(picked.count == 1 ? "" : "s") could not be copied from the Photos app"
+                        alert.informativeText = (urls.isEmpty ? "Nothing was added." : "The other \(urls.count) will be added.")
+                            + " Pictures kept only in iCloud have to be downloaded first: open them in the Photos app, then try again."
+                        alert.runModal()
                     }
                     if urls.isEmpty {
                         try? FileManager.default.removeItem(at: folder)
@@ -9189,7 +9407,12 @@ struct JournalSheet: View {
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 80), spacing: 6)], spacing: 6) {
                         ForEach(album.photos) { p in
                             Button {
-                                if draft.photos.contains(p.id) { draft.photos.removeAll { $0 == p.id } } else { draft.photos.append(p.id) }
+                                if draft.photos.contains(p.id) {
+                                    draft.photos.removeAll { $0 == p.id }
+                                    if draft.cover == p.id { draft.cover = nil }
+                                } else {
+                                    draft.photos.append(p.id)
+                                }
                             } label: {
                                 PhotoThumbView(photo: p, keyData: keyData)
                                     .frame(width: 80, height: 80).clipped().cornerRadius(6)
@@ -9821,14 +10044,10 @@ struct NotesChange {
     }
 }
 
-/// What is typed in the Notes window but not saved yet, so locking can save it first. Memory only.
-final class UnsavedNotes {
-    static let shared = UnsavedNotes()
-    var waiting: NotesChange?
-}
-
 struct NotesSheet: View {
     let initial: [NoteItem]
+    /// Every note in the vault file, including one just deleted here that is still waiting to be saved as deleted.
+    let stored: Set<UUID>
     let onSave: (NotesChange) -> Void
     let onExported: (String) -> Void
     let onClose: () -> Void
@@ -9836,6 +10055,7 @@ struct NotesSheet: View {
     @ViewState private var notes: [NoteItem] = []
     @ViewState private var saved: [NoteItem] = []
     @ViewState private var known = Set<UUID>()               // every note this window has shown
+    @ViewState private var edited = false
     @ViewState private var selection: UUID?
     @ViewState private var query = ""
     @ViewState private var loaded = false
@@ -9973,10 +10193,23 @@ struct NotesSheet: View {
     private func save() {
         guard dirty else { return }
         saved = notes
-        UnsavedNotes.shared.waiting = nil
+        onSave(change())
+    }
+
+    private func change() -> NotesChange {
         let seen = known.union(notes.map { $0.id })      // includes notes made here, so deleting one later sticks
         known = seen
-        onSave(NotesChange(notes: notes, known: seen))
+        return NotesChange(notes: notes, known: seen)
+    }
+
+    private var clearAllTitle: String {
+        notes.count == 1 ? "Delete your only note?" : "Delete all \(notes.count) notes?"
+    }
+
+    private var clearAllText: String {
+        let listed = shown.count
+        guard listed < notes.count else { return "This can\u{2019}t be undone." }
+        return "The list is showing \(listed) of them now, but every note is deleted, including the ones you can\u{2019}t see. This can\u{2019}t be undone."
     }
 
     private func newNote() {
@@ -10030,7 +10263,12 @@ struct NotesSheet: View {
         for n in notes where !n.text.isEmpty {
             var name = safeName(n.title)
             var k = 2
-            while used.contains(name.lowercased()) { name = safeName(n.title) + " \(k)"; k += 1 }
+            // A file that is already in the folder is never replaced.
+            while used.contains(name.lowercased())
+                    || FileManager.default.fileExists(atPath: folder.appendingPathComponent(name + ".txt").path) {
+                name = safeName(n.title) + " \(k)"
+                k += 1
+            }
             used.insert(name.lowercased())
             if (try? Data(n.text.utf8).write(to: folder.appendingPathComponent(name + ".txt"), options: .atomic)) != nil { count += 1 } else { failedCount += 1 }
         }
@@ -10068,7 +10306,7 @@ struct NotesSheet: View {
                 .frame(width: 0, height: 0).opacity(0).accessibilityHidden(true)
             HStack {
                 Text("Notes").font(.headline)
-                SaveTick(dirty: dirty, usesQueue: false)
+                SaveTick(dirty: dirty)
                 if let message { Text(message).font(.caption).foregroundStyle(.secondary) }
                 Spacer()
                 Button("Copy") { message = copyEditorSelectionToClipboard() ? "Copied the selected text" : "Select some text first" }
@@ -10109,10 +10347,16 @@ struct NotesSheet: View {
                         }
                     }
                     HStack {
-                        Button("Clear all") { notes.removeAll(); selection = nil }
+                        Button("Clear all\u{2026}") { confirmDelete = true }
                             .controlSize(.small)
                             .disabled(notes.isEmpty)
                             .help("Delete every note at once")
+                            .alert(clearAllTitle, isPresented: $confirmDelete) {
+                                Button("Delete", role: .destructive) { notes.removeAll(); selection = nil }
+                                Button("Cancel", role: .cancel) {}
+                            } message: {
+                                Text(clearAllText)
+                            }
                         Text("\(notes.count) note\(notes.count == 1 ? "" : "s")").font(.caption).foregroundStyle(.secondary)
                         Spacer()
                         Menu {
@@ -10207,7 +10451,7 @@ struct NotesSheet: View {
             loaded = true
             notes = initial
             saved = initial
-            known = Set(initial.map { $0.id })
+            known = stored.union(initial.map { $0.id })
             selection = initial.sorted { $0.updated > $1.updated }.first?.id
         }
         .onChange(of: selection) { _ in
@@ -10225,11 +10469,13 @@ struct NotesSheet: View {
             saved.append(contentsOf: fresh)
             notes.append(contentsOf: fresh)
         }
+        // Held until saved, so a lock, quitting or a failed save doesn't lose what was just typed.
         .onChange(of: notes) { latest in
             guard loaded else { return }
-            let seen = known.union(latest.map { $0.id })
-            known = seen
-            UnsavedNotes.shared.waiting = latest == saved ? nil : NotesChange(notes: latest, known: seen)
+            if latest != saved { edited = true }
+            guard edited else { return }
+            let held = change()
+            UnsavedSheets.shared.note("notes") { $0.notes = held.merged(into: $0.notes) }
         }
         .onDisappear { save() }
         // Autosave: a moment after the last change, the notes are saved (encrypted) into the vault.
@@ -10237,7 +10483,7 @@ struct NotesSheet: View {
             guard loaded else { return }
             try? await Task.sleep(nanoseconds: 1_500_000_000)
             if Task.isCancelled { return }
-            save()
+            if dirty { save() } else if edited && !UnsavedSheets.shared.isEmpty { onSave(change()) }
         }
         .alert("Rename tag", isPresented: Binding(get: { renamingTag != nil }, set: { if !$0 { renamingTag = nil } })) {
             TextField("New name", text: $renameDraft)
@@ -10631,11 +10877,18 @@ enum BackupManager {
     static let settingsKey = "backupIncludeSettings"   // also save Settings.plist with each backup (on unless switched off)
     static var includesSettings: Bool { UserDefaults.standard.object(forKey: settingsKey) as? Bool ?? true }
     static let keepVersions = 10
+    static let problemKey = "backupLastProblem"      // what went wrong with the last automatic backup, if anything
+    static let problemShownKey = "backupLastProblemShown"
+    static let problemIsDriveKey = "backupLastProblemIsDrive"
+    static let contentsName = "Contents.plist"       // lists every file in a full backup, so a restore can check them
 
     enum BackupError: LocalizedError {
-        case noFolder, noVault, notFullBackup
+        case noFolder, noVault, notFullBackup, busy, damaged, noDrive(String)
         var errorDescription: String? {
             switch self {
+            case .busy: return "Another backup, restore or move is still running. Try again when it has finished."
+            case .damaged: return "The vault file in this backup is damaged or incomplete."
+            case .noDrive(let name): return "The drive \u{201C}\(name)\u{201D} isn\u{2019}t connected."
             case .noFolder: return "Choose a backup folder first."
             case .noVault: return "There is no vault file to back up."
             case .notFullBackup: return "That folder is not a Mizzle Vault full backup (it has no Vault.mzl file)."
@@ -10657,33 +10910,50 @@ enum BackupManager {
         return Date().timeIntervalSince(last) >= Double(everyDays) * 86400 - 3600
     }
 
-    struct Result { var version: String; var copied: Int; var skipped: Int }
+    struct Result {
+        var version: String
+        var copied: Int
+        var skipped: Int
+        var missing: Int            // files the vault lists that are not in the backup
+        var missingText: String? {
+            missing == 0 ? nil : "\(missing) attachment or photo file\(missing == 1 ? "" : "s") could not be found, so \(missing == 1 ? "it is" : "they are") not in the backup. Tools > Check vault integrity shows which."
+        }
+    }
+
+    /// Backups, restores and moves never overlap. Throws `busy` if one is already running.
+    private static let turn = NSLock()
+    static func exclusively<T>(_ work: () throws -> T) throws -> T {
+        guard turn.try() else { throw BackupError.busy }
+        defer { turn.unlock() }
+        return try work()
+    }
 
     /// Copies every file of `source` that is missing (or a different size) in `destination`. Never deletes.
+    /// Throws if the source is there but can't be read. A stored file never changes once it is written, so if the copy
+    /// already there is the bigger one, the original has been cut short and the good copy is kept.
     @discardableResult
     static func mirror(_ source: URL, to destination: URL) throws -> (copied: Int, skipped: Int) {
         let fm = FileManager.default
-        guard fm.fileExists(atPath: source.path) else { return (0, 0) }
-        guard let walker = fm.enumerator(at: source, includingPropertiesForKeys: [.isRegularFileKey, .fileSizeKey],
-                                         options: []) else { return (0, 0) }
         var copied = 0
         var skipped = 0
-        let basePath = source.standardizedFileURL.path
-        for case let file as URL in walker {
-            let values = try? file.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
-            guard values?.isRegularFile == true else { continue }
-            let full = file.standardizedFileURL.path
-            guard full.hasPrefix(basePath + "/") else { continue }
-            let relative = String(full.dropFirst(basePath.count + 1))
+        for (relative, size) in try Vault.fileSizes(source).sorted(by: { $0.key < $1.key }) {
+            let file = source.appendingPathComponent(relative)
             let target = destination.appendingPathComponent(relative)
-            if let existing = (try? fm.attributesOfItem(atPath: target.path))?[.size] as? Int, existing == values?.fileSize {
+            let existing = Vault.fileSize(target)
+            if existing == size || (existing > size && relative.hasSuffix(".mzatt")) {
                 skipped += 1
                 continue
             }
             try fm.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
             let temp = target.appendingPathExtension("part")
             try? fm.removeItem(at: temp)
-            try fm.copyItem(at: file, to: temp)
+            do {
+                try fm.copyItem(at: file, to: temp)
+            } catch {
+                if !fm.fileExists(atPath: file.path) { continue }        // removed from the vault a moment ago
+                throw error
+            }
+            guard Vault.fileSize(temp) == Vault.fileSize(file) else { throw CocoaError(.fileWriteUnknown) }
             try? fm.removeItem(at: target)
             try fm.moveItem(at: temp, to: target)
             copied += 1
@@ -10691,24 +10961,54 @@ enum BackupManager {
         return (copied, skipped)
     }
 
-    static func run() throws -> Result {
+    /// Where a stored file can be inside a backup (the decoy vault keeps its files in "d").
+    private static func places(_ id: UUID, in files: URL) -> [URL] {
+        ["photos", "attachments", "photos/d", "attachments/d"].map { files.appendingPathComponent("\($0)/\(id.uuidString).mzatt") }
+    }
+
+    /// How many of the files the vault lists are not in the backup's "Files" folder.
+    private static func missing(_ expected: [AttachmentInfo], in files: URL) -> Int {
+        expected.filter { info in !places(info.id, in: files).contains { Vault.fileSize($0) >= max(info.size, 1) } }.count
+    }
+
+    /// Copies the vault file and everything stored beside it into `folder`. The vault file is taken first and given its
+    /// real name last, so a backup that stopped halfway never looks finished.
+    private static func copyVault(as name: String, into folder: URL, expected: [AttachmentInfo],
+                                  beforeFinishing: () throws -> Void = {}) throws -> (copied: Int, skipped: Int, missing: Int) {
+        let fm = FileManager.default
+        let files = folder.appendingPathComponent("Files", isDirectory: true)
+        try fm.createDirectory(at: files, withIntermediateDirectories: true)
+        let temp = folder.appendingPathComponent(name + ".part")
+        try? fm.removeItem(at: temp)
+        defer { try? fm.removeItem(at: temp) }
+        let vault = try Data(contentsOf: Vault.fileURL)
+        try vault.write(to: temp)
+        guard try Data(contentsOf: temp) == vault else { throw CocoaError(.fileWriteUnknown) }
+        let a = try mirror(Vault.folder(forFile: Vault.fileURL), to: files.appendingPathComponent("attachments", isDirectory: true))
+        let p = try mirror(Vault.photosFolder(forFile: Vault.fileURL), to: files.appendingPathComponent("photos", isDirectory: true))
+        try beforeFinishing()
+        try fm.moveItem(at: temp, to: folder.appendingPathComponent(name))
+        return (a.copied + p.copied, a.skipped + p.skipped, missing(expected, in: files))
+    }
+
+    /// `expected`: the files the open vault lists, so any that are gone can be reported.
+    static func run(expected: [AttachmentInfo]) throws -> Result { try exclusively { try backUp(expected) } }
+
+    private static func backUp(_ expected: [AttachmentInfo]) throws -> Result {
         if VaultSession.shared.readOnly { throw VaultError.readOnly }
         guard let root else { throw BackupError.noFolder }
         guard Vault.exists else { throw BackupError.noVault }
         let fm = FileManager.default
-        let files = root.appendingPathComponent("Files", isDirectory: true)
-        try fm.createDirectory(at: files, withIntermediateDirectories: true)
-        let a = try mirror(Vault.folder(forFile: Vault.fileURL), to: files.appendingPathComponent("attachments", isDirectory: true))
-        let p = try mirror(Vault.photosFolder(forFile: Vault.fileURL), to: files.appendingPathComponent("photos", isDirectory: true))
+        let parts = root.standardizedFileURL.pathComponents
+        if parts.count > 2, parts[1] == "Volumes", !fm.fileExists(atPath: "/Volumes/" + parts[2]) { throw BackupError.noDrive(parts[2]) }
         let stamp = DateFormatter()
         stamp.locale = Locale(identifier: "en_US_POSIX")
         stamp.dateFormat = "yyyy-MM-dd HHmmss"
-        let name = "Vault \(stamp.string(from: Date())).mzl"
-        let target = root.appendingPathComponent(name)
-        let temp = target.appendingPathExtension("part")
-        try? fm.removeItem(at: temp)
-        try fm.copyItem(at: Vault.fileURL, to: temp)
-        try fm.moveItem(at: temp, to: target)
+        let base = "Vault \(stamp.string(from: Date()))"
+        var name = base + ".mzl"
+        var n = 2
+        while fm.fileExists(atPath: root.appendingPathComponent(name).path) { name = "\(base) \(n).mzl"; n += 1 }
+        let done = try copyVault(as: name, into: root, expected: expected)
         for old in versions().dropFirst(keepVersions) { try? fm.removeItem(at: old) }
         if includesSettings, let id = Bundle.main.bundleIdentifier,
            let domain = UserDefaults.standard.persistentDomain(forName: id) {
@@ -10723,13 +11023,51 @@ enum BackupManager {
             for name in ["Music Library.json", "Music Library.enc", "Music Tags.json", "Music Tags.enc"] { try? fm.removeItem(at: root.appendingPathComponent(name)) }
         }
         UserDefaults.standard.set(Date(), forKey: lastKey)
-        return Result(version: name, copied: a.copied + p.copied, skipped: a.skipped + p.skipped)
+        UserDefaults.standard.removeObject(forKey: problemKey)
+        return Result(version: name, copied: done.copied, skipped: done.skipped, missing: done.missing)
+    }
+
+    /// The automatic backup. Nobody is watching, so what went wrong is kept and shown the next time the vault is opened.
+    static func runScheduled(expected: [AttachmentInfo]) -> Result? {
+        do {
+            let result = try run(expected: expected)
+            UserDefaults.standard.removeObject(forKey: problemIsDriveKey)
+            if let text = result.missingText { UserDefaults.standard.set("The automatic backup was made, but " + text, forKey: problemKey) }
+            return result
+        } catch BackupError.busy {
+            return nil              // another one is being made right now
+        } catch {
+            if case BackupError.noDrive = error { UserDefaults.standard.set(true, forKey: problemIsDriveKey) }
+            else { UserDefaults.standard.removeObject(forKey: problemIsDriveKey) }
+            UserDefaults.standard.set("The automatic backup on \(Date().formatted(date: .abbreviated, time: .shortened)) didn\u{2019}t work: \(error.localizedDescription)", forKey: problemKey)
+            return nil
+        }
+    }
+
+    /// A problem you haven't been shown yet. A drive that just isn't connected is only worth mentioning once the last
+    /// backup is more than a week overdue.
+    static func problemToShow() -> String? {
+        guard everyDays > 0, let problem = lastProblem, problem != UserDefaults.standard.string(forKey: problemShownKey) else { return nil }
+        if UserDefaults.standard.bool(forKey: problemIsDriveKey), let last = lastDate,
+           Date().timeIntervalSince(last) < Double(everyDays + 7) * 86400 { return nil }
+        UserDefaults.standard.set(problem, forKey: problemShownKey)
+        return problem
+    }
+
+    static var lastProblem: String? { UserDefaults.standard.string(forKey: problemKey) }
+
+    /// Uses another folder from now on. The last backup is not in it, so the next automatic one is due straight away.
+    static func useFolder(_ path: String) {
+        guard path != folderPath else { return }
+        UserDefaults.standard.set(path, forKey: folderKey)
+        UserDefaults.standard.removeObject(forKey: lastKey)
+        UserDefaults.standard.removeObject(forKey: problemKey)
     }
 
     // MARK: Everything in one folder
 
     /// Settings that belong to this Mac and are never moved by a full backup or restore.
-    private static var machineKeys: Set<String> { [Vault.pathKey, folderKey, daysKey, lastKey] }
+    private static var machineKeys: Set<String> { [Vault.pathKey, folderKey, daysKey, lastKey, problemKey, problemShownKey, problemIsDriveKey] }
 
     /// Settings that belong to this Mac's safety checks, never copied into or out of a backup.
     private static let machinePrefixes = ["failedUnlocks|", "failedUnlockLast|", "quickCapturePublic:"]
@@ -10738,25 +11076,36 @@ enum BackupManager {
         machineKeys.contains(key) || machinePrefixes.contains { key.hasPrefix($0) }
     }
 
-    struct FullResult { var folder: URL; var files: Int; var settings: Int }
+    struct FullResult { var folder: URL; var files: Int; var settings: Int; var missing: Int }
 
     /// Makes ONE new dated folder inside `parent` holding everything: the vault file, the encrypted attachment and
     /// photo files, and (if asked) the app's settings, which include the music library details unless those are kept in the vault.
     /// The vault, attachments and photos stay encrypted. Settings.plist is an ordinary file and is NOT encrypted.
-    static func runFull(into parent: URL, includeSettings: Bool, hasKeyfile: Bool) throws -> FullResult {
+    static func runFull(into parent: URL, includeSettings: Bool, hasKeyfile: Bool, expected: [AttachmentInfo]) throws -> FullResult {
+        try exclusively { try backUpFull(into: parent, includeSettings: includeSettings, hasKeyfile: hasKeyfile, expected: expected) }
+    }
+
+    private static func backUpFull(into parent: URL, includeSettings: Bool, hasKeyfile: Bool, expected: [AttachmentInfo]) throws -> FullResult {
         if VaultSession.shared.readOnly { throw VaultError.readOnly }
         guard Vault.exists else { throw BackupError.noVault }
         let fm = FileManager.default
         let stamp = DateFormatter()
         stamp.locale = Locale(identifier: "en_US_POSIX")
         stamp.dateFormat = "yyyy-MM-dd HHmmss"
-        let folder = parent.appendingPathComponent("Mizzle Full Backup \(stamp.string(from: Date()))", isDirectory: true)
+        let name = "Mizzle Full Backup \(stamp.string(from: Date()))"
+        var folder = parent.appendingPathComponent(name, isDirectory: true)
+        var n = 2
+        while fm.fileExists(atPath: folder.path) { folder = parent.appendingPathComponent("\(name) \(n)", isDirectory: true); n += 1 }
         try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+        do {
+            return try fillFull(folder, includeSettings: includeSettings, hasKeyfile: hasKeyfile, expected: expected)
+        } catch {
+            try? fm.removeItem(at: folder)       // it was only just made, and it isn't a whole backup
+            throw error
+        }
+    }
 
-        let a = try mirror(Vault.folder(forFile: Vault.fileURL), to: folder.appendingPathComponent("Files/attachments", isDirectory: true))
-        let p = try mirror(Vault.photosFolder(forFile: Vault.fileURL), to: folder.appendingPathComponent("Files/photos", isDirectory: true))
-        try fm.copyItem(at: Vault.fileURL, to: folder.appendingPathComponent("Vault.mzl"))
-
+    private static func fillFull(_ folder: URL, includeSettings: Bool, hasKeyfile: Bool, expected: [AttachmentInfo]) throws -> FullResult {
         var settingsCount = 0
         if includeSettings, let id = Bundle.main.bundleIdentifier,
            let domain = UserDefaults.standard.persistentDomain(forName: id) {
@@ -10776,7 +11125,35 @@ enum BackupManager {
         if hasKeyfile { readme += "\nYour vault also needs its keyfile, which is NOT in this folder. Keep a copy of the keyfile somewhere safe, or the vault cannot be opened.\n" }
         readme += "\nTo restore: open Mizzle Vault, then Tools > Backups and restore > Restore everything from a folder, and choose this folder. Then unlock with the password that belonged to this backup.\n"
         try readme.write(to: folder.appendingPathComponent("Read me.txt"), atomically: true, encoding: .utf8)
-        return FullResult(folder: folder, files: a.copied + p.copied, settings: settingsCount)
+        let done = try copyVault(as: "Vault.mzl", into: folder, expected: expected) {
+            let list: [String: Any] = ["files": try Vault.fileSizes(folder.appendingPathComponent("Files")),
+                                       "vault": fingerprint(try Data(contentsOf: folder.appendingPathComponent("Vault.mzl.part")))]
+            try PropertyListSerialization.data(fromPropertyList: list, format: .xml, options: 0)
+                .write(to: folder.appendingPathComponent(contentsName), options: .atomic)
+        }
+        return FullResult(folder: folder, files: done.copied, settings: settingsCount, missing: done.missing)
+    }
+
+    private static func fingerprint(_ data: Data) -> String {
+        SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+    }
+
+    /// Looks at a full backup folder before anything is restored from it. Throws if its vault file can't be used.
+    /// Returns what else is wrong with it, or nil. No password is needed.
+    static func checkFull(_ folder: URL) throws -> String? {
+        let fm = FileManager.default
+        let vault = folder.appendingPathComponent("Vault.mzl")
+        guard fm.fileExists(atPath: vault.path) else { throw BackupError.notFullBackup }
+        guard Vault.looksLikeVault(vault) else { throw BackupError.damaged }
+        let files = folder.appendingPathComponent("Files", isDirectory: true)
+        guard let data = try? Data(contentsOf: folder.appendingPathComponent(contentsName)),
+              let list = try? PropertyListSerialization.propertyList(from: data, options: [], format: nil) as? [String: Any],
+              let sizes = list["files"] as? [String: Int] else {
+            return fm.fileExists(atPath: files.path) ? nil : "It has no Files folder, so no attachments or photos can be put back from it."
+        }
+        if let mark = list["vault"] as? String, mark != fingerprint(try Data(contentsOf: vault)) { throw BackupError.damaged }
+        let bad = sizes.filter { Vault.fileSize(files.appendingPathComponent($0.key)) != $0.value }.count
+        return bad == 0 ? nil : "\(bad) of its \(sizes.count) attachment and photo files are missing or damaged."
     }
 
     /// The Settings.plist saved beside the automatic backups, if there is one.
@@ -10802,10 +11179,9 @@ enum BackupManager {
     }
 
     /// Puts a full backup folder back: the vault, the attachment and photo files, and (if asked) the settings.
-    static func restoreFull(folder: URL, applySettings: Bool) throws {
-        let vaultFile = folder.appendingPathComponent("Vault.mzl")
-        guard FileManager.default.fileExists(atPath: vaultFile.path) else { throw BackupError.notFullBackup }
-        try restore(version: vaultFile)
+    static func restoreFull(folder: URL, applySettings: Bool, differing: Set<String>) throws {
+        _ = try checkFull(folder)
+        try restore(version: folder.appendingPathComponent("Vault.mzl"), differing: differing)
         let plist = folder.appendingPathComponent("Settings.plist")
         if applySettings, let data = try? Data(contentsOf: plist),
            let object = try? PropertyListSerialization.propertyList(from: data, options: [], format: nil),
@@ -10825,64 +11201,175 @@ enum BackupManager {
             .sorted { $0.lastPathComponent > $1.lastPathComponent }
     }
 
-    /// Opens a backup version with the current password(s) and checks that every attachment and photo it lists
-    /// is in the backup's file mirror.
-    static func verify(version: URL, password: String, second: String?) -> String {
+    /// Opens a backup version with the current password(s), then opens every attachment and photo it lists, so a damaged
+    /// file is found too. Meant to be run off the main thread.
+    static func verify(version: URL, password: String, second: String?, progress: (Int, Int) -> Void = { _, _ in }) -> String {
         let content: VaultContent
+        let kind: VaultCipherKind
         do {
             content = try Vault.load(password: password, second: second, track: false, from: version)
+            kind = VaultCipherKind.from(flags: Vault.parseHeader(try Data(contentsOf: version)).flags)
         } catch {
             return "This backup can't be opened with your current password. It may be from before a password change."
         }
-        let base = version.deletingLastPathComponent()
-        let fm = FileManager.default
-        var infos: [AttachmentInfo] = content.files.flatMap { $0 }
-        infos += content.albums.flatMap { $0.photos }
-        infos += content.wallet.flatMap { $0.images }
-        infos += content.trash.map { $0.info }
-        var missing = 0
-        for info in infos {
-            let name = "\(info.id.uuidString).mzatt"
-            let candidates = [base.appendingPathComponent("Files/photos/\(name)"),
-                              base.appendingPathComponent("Files/attachments/\(name)")]
-            let found = candidates.contains { url in
-                ((try? fm.attributesOfItem(atPath: url.path))?[.size] as? Int ?? -1) >= info.size
+        let files = version.deletingLastPathComponent().appendingPathComponent("Files", isDirectory: true)
+        let infos = content.storedFiles
+        let key = SymmetricKey(data: content.attachmentKey)
+        var missing: [String] = []
+        var damaged: [String] = []
+        for (n, info) in infos.enumerated() {
+            autoreleasepool {
+                let found = places(info.id, in: files).filter { FileManager.default.fileExists(atPath: $0.path) }
+                if found.isEmpty { missing.append(info.name); return }
+                let good = found.contains { url in
+                    guard let blob = try? Data(contentsOf: url),
+                          let data = try? VaultCipher.open(blob, using: key, kind: kind, authenticating: Data(info.id.uuidString.utf8)) else { return false }
+                    return data.count == info.size
+                }
+                if !good { damaged.append(info.name) }
             }
-            if !found { missing += 1 }
+            progress(n + 1, infos.count)
         }
-        if missing == 0 {
-            return "Backup is good: it opens, and all \(infos.count) attachment and photo files are in the backup folder."
+        if missing.isEmpty && damaged.isEmpty {
+            return "Backup is good: it opens, and all \(infos.count) attachment and photo files in it open too."
         }
-        return "The backup opens, but \(missing) of \(infos.count) attachment or photo files are missing from the backup folder."
+        let names = (missing.map { $0 + " (missing)" } + damaged.map { $0 + " (damaged)" }).prefix(4).joined(separator: ", ")
+        return "The backup opens, but of its \(infos.count) attachment and photo files \(missing.count) are missing and \(damaged.count) are damaged: \(names)\(missing.count + damaged.count > 4 ? " and more" : ""). Make a new one with Back up everything."
+    }
+
+    /// A quick look before a restore: opens the backup's vault file and checks that every attachment and photo it lists
+    /// is there. Works for backups made by any version. Returns what is wrong, or nil.
+    static func quickCheck(version: URL, password: String, second: String?) -> String? {
+        guard let content = try? Vault.load(password: password, second: second, track: false, from: version) else {
+            return "It doesn\u{2019}t open with your current password, so its files could not be checked."
+        }
+        let listed = content.storedFiles
+        let gone = missing(listed, in: version.deletingLastPathComponent().appendingPathComponent("Files", isDirectory: true))
+        return gone == 0 ? nil : "\(gone) of its \(listed.count) attachment and photo files \(gone == 1 ? "is" : "are") missing or cut short."
     }
 
     /// Puts a backup version back in place of the vault file. The current file is kept next to it as
-    /// "...before-restore-<date>". Missing attachment and photo files are copied back from the mirror.
-    static func restore(version: URL) throws {
-        let fm = FileManager.default
-        let target = Vault.fileURL
-        try fm.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
-        if fm.fileExists(atPath: target.path) {
-            let stamp = DateFormatter()
-            stamp.locale = Locale(identifier: "en_US_POSIX")
-            stamp.dateFormat = "yyyyMMdd-HHmmss"
-            try fm.copyItem(at: target, to: target.appendingPathExtension("before-restore-" + stamp.string(from: Date())))
+    /// "...before-restore-<date>". Missing attachment and photo files are copied back first, and the vault file is
+    /// replaced last, in one step. If anything goes wrong, everything is put back as it was.
+    /// `differing`: what `differing(from:)` found, see there.
+    static func restore(version: URL, differing: Set<String>) throws {
+        try exclusively {
+            let files = version.deletingLastPathComponent().appendingPathComponent("Files", isDirectory: true)
+            try putBack(version, files: files, to: Vault.fileURL, differing: differing)
+            VaultSession.shared.reset()
         }
-        let temp = target.appendingPathExtension("restoring")
-        try? fm.removeItem(at: temp)
-        try fm.copyItem(at: version, to: temp)
-        try? fm.removeItem(at: target)
-        try fm.moveItem(at: temp, to: target)
-        let base = version.deletingLastPathComponent().appendingPathComponent("Files", isDirectory: true)
-        try mirror(base.appendingPathComponent("attachments", isDirectory: true), to: Vault.folder(forFile: target))
-        try mirror(base.appendingPathComponent("photos", isDirectory: true), to: Vault.photosFolder(forFile: target))
-        VaultSession.shared.reset()
+    }
+
+    /// The attachment and photo files that are both here and in the backup, but not the same. A stored file never
+    /// changes, so one of the two is damaged; its size doesn't say which. Only reads. Meant to be run off the main thread.
+    static func differing(from version: URL, target: URL = Vault.fileURL) -> Set<String> {
+        let files = version.deletingLastPathComponent().appendingPathComponent("Files", isDirectory: true)
+        var found = Set<String>()
+        for (name, folder) in [("attachments", Vault.folder(forFile: target)), ("photos", Vault.photosFolder(forFile: target))] {
+            let source = files.appendingPathComponent(name, isDirectory: true)
+            for (relative, size) in (try? Vault.fileSizes(source)) ?? [:] where relative.hasSuffix(".mzatt") {
+                let file = folder.appendingPathComponent(relative)
+                let there = Vault.fileSize(file)
+                if (there >= 0 && there != size) || (there == size && !FileManager.default.contentsEqual(atPath: file.path, andPath: source.appendingPathComponent(relative).path)) {
+                    found.insert(name + "/" + relative)
+                }
+            }
+        }
+        return found
+    }
+
+    /// Added to a file's name when the backup's copy differs from the one here. Both are kept until the vault is next
+    /// unlocked, because only then can they be opened to see which one is good: see `settle`.
+    static let secondCopy = ".from-backup"
+
+    /// Decides between the two copies a restore left of a file. The one already here stays if it opens. If it doesn't and
+    /// the backup's does, the backup's takes its place in one step. If neither opens, both are left alone.
+    static func settle(folder: URL, listed: Set<UUID>, opens: (Data, UUID) -> Bool) -> (repaired: Int, unsure: Int) {
+        let fm = FileManager.default
+        var repaired = 0
+        var unsure = 0
+        for name in ((try? fm.contentsOfDirectory(atPath: folder.path)) ?? []).sorted() where name.contains(".mzatt" + secondCopy) {
+            let copy = folder.appendingPathComponent(name)
+            guard let id = UUID(uuidString: String(name.prefix(36))) else { continue }
+            guard listed.contains(id) else { continue }                 // not this vault's to decide
+            let file = folder.appendingPathComponent("\(id.uuidString).mzatt")
+            func good(_ url: URL) -> Bool { (try? Data(contentsOf: url)).map { opens($0, id) } ?? false }
+            if good(file) {
+                try? fm.removeItem(at: copy)
+            } else if good(copy) {
+                if rename(copy.path, file.path) == 0 { repaired += 1 } else { unsure += 1 }
+            } else {
+                unsure += 1
+            }
+        }
+        return (repaired, unsure)
+    }
+
+    static func putBack(_ version: URL, files: URL, to target: URL, differing: Set<String> = []) throws {
+        let fm = FileManager.default
+        guard Vault.looksLikeVault(version) else { throw BackupError.damaged }
+        let restored = try Data(contentsOf: version)
+        try fm.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let current: Data? = try fm.fileExists(atPath: target.path) ? Data(contentsOf: target) : nil
+        if let current { try Vault.writeAside(current, beside: target, kind: "before-restore") }
+        var added: [URL] = []
+        var vaultWritten = false
+        do {
+            for (name, folder) in [("attachments", Vault.folder(forFile: target)), ("photos", Vault.photosFolder(forFile: target))] {
+                let source = files.appendingPathComponent(name, isDirectory: true)
+                for (relative, size) in try Vault.fileSizes(source) {
+                    let file = folder.appendingPathComponent(relative)
+                    let there = Vault.fileSize(file)
+                    // The small previews can differ, and either will do.
+                    if there > 0 && !relative.hasSuffix(".mzatt") { continue }
+                    if there >= 0 {
+                        // The same file is left alone. If they differ in any way, yours stays in its place and the backup's
+                        // goes beside it. Nothing that is already here is replaced before it has been tried.
+                        guard there != size || differing.contains(name + "/" + relative) else { continue }
+                        var beside = URL(fileURLWithPath: file.path + secondCopy)
+                        var n = 2
+                        while fm.fileExists(atPath: beside.path) { beside = URL(fileURLWithPath: file.path + secondCopy + "-\(n)"); n += 1 }
+                        added.append(beside)
+                        try fm.copyItem(at: source.appendingPathComponent(relative), to: beside)
+                        guard Vault.fileSize(beside) == size else { throw CocoaError(.fileWriteUnknown) }
+                        continue
+                    }
+                    try fm.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+                    let temp = file.appendingPathExtension("restoring")
+                    try? fm.removeItem(at: temp)
+                    try fm.copyItem(at: source.appendingPathComponent(relative), to: temp)
+                    guard Vault.fileSize(temp) == size else {
+                        try? fm.removeItem(at: temp)
+                        throw CocoaError(.fileWriteUnknown)
+                    }
+                    try fm.moveItem(at: temp, to: file)
+                    added.append(file)
+                }
+            }
+            vaultWritten = true
+            try restored.write(to: target, options: .atomic)
+            guard try Data(contentsOf: target) == restored else { throw CocoaError(.fileWriteUnknown) }
+        } catch {
+            if vaultWritten {
+                if let current { try? current.write(to: target, options: .atomic) } else { try? fm.removeItem(at: target) }
+            }
+            for file in added { try? fm.removeItem(at: file) }
+            throw error
+        }
     }
 }
 
 struct BackupSheet: View {
     let canVerify: Bool
-    let onVerify: (URL, @escaping (String) -> Void) -> Void
+    /// The files the open vault lists, to check they are all in the backup.
+    let expected: [AttachmentInfo]
+    /// The vault is being saved right now, so nothing may be restored over it.
+    let saving: Bool
+    let onVerify: (URL, @escaping (String, Bool) -> Void) -> Void
+    /// What is wrong with a backup's files, or nil if nothing is (or the vault is locked, so it can't be told).
+    let onQuickCheck: (URL) -> String?
+    /// Asked again after the files have been compared: the vault may have been locked, or a save started, meanwhile.
+    let canRestoreNow: () -> Bool
     let onRestored: () -> Void
     let onBackedUp: (String) -> Void
     let onClose: () -> Void
@@ -10896,6 +11383,8 @@ struct BackupSheet: View {
     @ViewState private var autoSettings = BackupManager.includesSettings
     @ViewState private var includeSettings = true
     @ViewState private var fullRestoreTarget: URL?
+    @ViewState private var fullRestoreProblem: String?
+    @ViewState private var restoreProblem: String?
 
     private var lastText: String {
         BackupManager.lastDate?.formatted(date: .abbreviated, time: .shortened) ?? "never"
@@ -10911,17 +11400,52 @@ struct BackupSheet: View {
         panel.allowsMultipleSelection = false
         guard panel.runModal() == .OK, let url = panel.url else { return }
         folder = url.path
-        UserDefaults.standard.set(folder, forKey: BackupManager.folderKey)
+        BackupManager.useFolder(folder)
         versions = BackupManager.versions()
+    }
+
+    private func verify(_ url: URL, after note: String = "") {
+        busy = true
+        message = note + "Checking\u{2026}"
+        onVerify(url) { text, finished in
+            message = note + text
+            if finished { busy = false }
+        }
+    }
+
+    /// Compares the backup's files with the ones here, then restores. If it fails, the vault is still as it was.
+    private func restore(_ version: URL, _ work: @escaping (Set<String>) throws -> Void) {
+        guard !busy, !saving else {
+            message = "Mizzle Vault is busy. Try again in a moment."
+            return
+        }
+        busy = true
+        message = "Comparing the backup with your files\u{2026}"
+        Task { @MainActor in
+            let differing = await Task.detached(priority: .userInitiated) { BackupManager.differing(from: version) }.value
+            busy = false
+            guard canRestoreNow() else {
+                message = "Nothing was restored, because the vault was busy or closed. Try again."
+                return
+            }
+            do {
+                try work(differing)
+                onRestored()
+            } catch {
+                message = "Could not restore: \(error.localizedDescription) Your vault has not been changed."
+            }
+        }
     }
 
     private func backUpNow() {
         busy = true
         message = "Backing up…"
+        let listed = expected
         Task { @MainActor in
             do {
-                let result = try await Task.detached(priority: .utility) { try BackupManager.run() }.value
+                let result = try await Task.detached(priority: .utility) { try BackupManager.run(expected: listed) }.value
                 message = "Saved \(result.version). Copied \(result.copied) new file\(result.copied == 1 ? "" : "s"); \(result.skipped) were already in the backup folder."
+                    + (result.missingText.map { "\n" + $0 } ?? "")
                 versions = BackupManager.versions()
                 onBackedUp("Backup saved: \(result.version)")
             } catch {
@@ -10945,21 +11469,23 @@ struct BackupSheet: View {
         guard panel.runModal() == .OK, let parent = panel.url else { return }
         let withSettings = includeSettings
         let keyfile = VaultSession.shared.keyfileHash != nil
+        let listed = expected
         busy = true
         message = "Backing up everything\u{2026}"
         Task { @MainActor in
             do {
                 let result = try await Task.detached(priority: .utility) {
-                    try BackupManager.runFull(into: parent, includeSettings: withSettings, hasKeyfile: keyfile)
+                    try BackupManager.runFull(into: parent, includeSettings: withSettings, hasKeyfile: keyfile, expected: listed)
                 }.value
                 message = "Saved \u{201C}\(result.folder.lastPathComponent)\u{201D}. Copied \(result.files) attachment and photo file\(result.files == 1 ? "" : "s")"
                     + (withSettings ? " and \(result.settings) settings." : ".")
                     + (keyfile ? " Your keyfile is not included: keep a copy of it too." : "")
                 onBackedUp("Full backup saved: \(result.folder.lastPathComponent)")
                 if canVerify {
-                    let note = message ?? ""
-                    onVerify(result.folder.appendingPathComponent("Vault.mzl")) { message = note + "\n" + $0 }
+                    verify(result.folder.appendingPathComponent("Vault.mzl"), after: (message ?? "") + "\n")
+                    return          // still busy until the check is done
                 }
+                if result.missing > 0 { message = (message ?? "") + "\nSome attachment or photo files could not be found, so they are not in it." }
             } catch {
                 message = "The full backup failed: \(error.localizedDescription)"
             }
@@ -10988,6 +11514,13 @@ struct BackupSheet: View {
         }
     }
 
+    private var fullRestoreText: String {
+        var text = fullRestoreProblem.map { $0 + " What is still there can be restored.\n\n" } ?? ""
+        text += "The vault, attachments and photos are put back"
+        if includeSettings { text += ", and the settings too if the backup has them" }
+        return text + ". Your current vault file is kept next to it as \u{201C}before-restore\u{201D}. Then unlock with the password that belongs to that backup."
+    }
+
     private func chooseFullBackup() {
         let panel = NSOpenPanel()
         panel.title = "Choose a Mizzle Vault full backup folder"
@@ -10998,10 +11531,12 @@ struct BackupSheet: View {
         panel.allowsMultipleSelection = false
         if !folder.isEmpty { panel.directoryURL = URL(fileURLWithPath: folder) }
         guard panel.runModal() == .OK, let url = panel.url else { return }
-        if FileManager.default.fileExists(atPath: url.appendingPathComponent("Vault.mzl").path) {
+        do {
+            let problem = try BackupManager.checkFull(url)
+            fullRestoreProblem = problem ?? onQuickCheck(url.appendingPathComponent("Vault.mzl"))
             fullRestoreTarget = url
-        } else {
-            message = BackupManager.BackupError.notFullBackup.localizedDescription
+        } catch {
+            message = "Nothing was restored. " + error.localizedDescription
         }
     }
 
@@ -11051,7 +11586,7 @@ struct BackupSheet: View {
                 VStack(alignment: .leading, spacing: 8) {
                     HStack {
                         Button("Back up everything\u{2026}", action: backUpEverything).disabled(busy)
-                        Button("Restore everything from a folder\u{2026}", action: chooseFullBackup).disabled(busy)
+                        Button("Restore everything from a folder\u{2026}", action: chooseFullBackup).disabled(busy || saving)
                         Spacer()
                     }
                     Toggle("Include settings (not encrypted)", isOn: $includeSettings)
@@ -11073,49 +11608,47 @@ struct BackupSheet: View {
                             .font(.body.monospacedDigit())
                         Spacer()
                         if canVerify {
-                            Button("Verify") {
-                                message = "Checking…"
-                                onVerify(url) { message = $0 }
-                            }
+                            Button("Verify") { verify(url) }.disabled(busy)
                         }
-                        Button("Restore…") { restoreTarget = url }
+                        Button("Restore…") {
+                            restoreProblem = onQuickCheck(url)
+                            restoreTarget = url
+                        }
+                        .disabled(busy || saving)
                     }
                 }
                 .frame(minHeight: 110)
             }
-            if let message { Text(message).font(.footnote).foregroundStyle(.secondary) }
+            if let message {
+                Text(message).font(.footnote).foregroundStyle(.secondary)
+            } else if let problem = BackupManager.lastProblem {
+                Text(problem).font(.footnote).foregroundStyle(.orange)
+            }
         }
         .padding(16)
         .frame(width: 600, height: 660)
-        .alert("Restore everything from this backup?", isPresented: Binding(get: { fullRestoreTarget != nil }, set: { if !$0 { fullRestoreTarget = nil } })) {
-            Button("Restore", role: .destructive) {
+        .alert(fullRestoreProblem == nil ? "Restore everything from this backup?" : "\u{26A0}\u{FE0F} Check this backup before you restore it", isPresented: Binding(get: { fullRestoreTarget != nil }, set: { if !$0 { fullRestoreTarget = nil } })) {
+            Button(fullRestoreProblem == nil ? "Restore" : "Restore anyway", role: .destructive) {
                 guard let url = fullRestoreTarget else { return }
                 fullRestoreTarget = nil
-                do {
-                    try BackupManager.restoreFull(folder: url, applySettings: includeSettings)
-                    onRestored()
-                } catch {
-                    message = "Could not restore: \(error.localizedDescription)"
+                let withSettings = includeSettings
+                restore(url.appendingPathComponent("Vault.mzl")) {
+                    try BackupManager.restoreFull(folder: url, applySettings: withSettings, differing: $0)
                 }
             }
             Button("Cancel", role: .cancel) { fullRestoreTarget = nil }
         } message: {
-            Text("The vault, attachments and photos are put back" + (includeSettings ? ", and the settings too if the backup has them" : "") + ". Your current vault file is kept next to it as \u{201C}before-restore\u{201D}. Then unlock with the password that belongs to that backup.")
+            Text(fullRestoreText)
         }
-        .confirmationDialog("Restore this backup?", isPresented: Binding(get: { restoreTarget != nil }, set: { if !$0 { restoreTarget = nil } })) {
-            Button("Restore", role: .destructive) {
+        .confirmationDialog(restoreProblem == nil ? "Restore this backup?" : "\u{26A0}\u{FE0F} Check this backup before you restore it", isPresented: Binding(get: { restoreTarget != nil }, set: { if !$0 { restoreTarget = nil } })) {
+            Button(restoreProblem == nil ? "Restore" : "Restore anyway", role: .destructive) {
                 guard let url = restoreTarget else { return }
                 restoreTarget = nil
-                do {
-                    try BackupManager.restore(version: url)
-                    onRestored()
-                } catch {
-                    message = "Could not restore: \(error.localizedDescription)"
-                }
+                restore(url) { try BackupManager.restore(version: url, differing: $0) }
             }
             Button("Cancel", role: .cancel) { restoreTarget = nil }
         } message: {
-            Text("The vault file is replaced by this version. The current file is kept next to it as \"before-restore\". Missing attachment and photo files are copied back. You then unlock with the password that belongs to that version.")
+            Text((restoreProblem.map { $0 + " What is still there can be restored.\n\n" } ?? "") + "The vault file is replaced by this version. The current file is kept next to it as \"before-restore\". Missing attachment and photo files are copied back. You then unlock with the password that belongs to that version.")
         }
     }
 }
@@ -12199,7 +12732,8 @@ enum ContactsPDF {
 /// Bookmarks: quick links to the websites you sign in to often. The links are kept encrypted in the vault;
 /// clicking one hands the address to your default browser (the one time something leaves Mizzle).
 struct BookmarksSheet: View {
-    var items: [BookmarkItem]
+    var items: [BookmarkItem]               // as last written to the vault
+    var start: [BookmarkItem]               // the same, with changes that are still waiting to be written
     var onSave: ([BookmarkItem]) -> Void
     var onOpen: (URL) -> Void
     var onClose: () -> Void
@@ -12322,7 +12856,7 @@ struct BookmarksSheet: View {
         }
         .padding(24)
         .frame(minWidth: 640, maxWidth: .infinity, minHeight: 480, maxHeight: .infinity)
-        .onAppear { working = items }
+        .onAppear { working = start }
         .onDisappear { save() }
         .task(id: working) {
             try? await Task.sleep(nanoseconds: 1_500_000_000)
@@ -12398,6 +12932,7 @@ struct VehiclesSheet: View {
         let source: Data
         let start: [Double]
         let slot: Int
+        let vehicle: UUID        // the one it was chosen for, even if another is selected by the time it has loaded
     }
 
     private var dirty: Bool { items != saved }
@@ -12441,6 +12976,7 @@ struct VehiclesSheet: View {
     // MARK: Photo (the same move-and-zoom window as the journal's photo)
 
     private func choosePhoto(_ slot: Int) {
+        guard let vehicle = selection else { return }
         let panel = NSOpenPanel()
         panel.title = "Choose a photo of this vehicle"
         panel.allowedContentTypes = [.image]
@@ -12453,7 +12989,7 @@ struct VehiclesSheet: View {
             DispatchQueue.main.async {
                 loadingPhoto = false
                 guard let data, let small = NSImage(data: data) else { return }
-                photoEdit = PhotoEdit(image: small, source: data, start: [1, 0, 0], slot: slot)
+                photoEdit = PhotoEdit(image: small, source: data, start: [1, 0, 0], slot: slot, vehicle: vehicle)
             }
         }
     }
@@ -12463,15 +12999,15 @@ struct VehiclesSheet: View {
         let photo = items[i].photos[slot]
         if let src = photo.source, let image = NSImage(data: src) {
             let start = (photo.crop?.count == 3) ? (photo.crop ?? [1, 0, 0]) : [1, 0, 0]
-            photoEdit = PhotoEdit(image: image, source: src, start: start, slot: slot)
+            photoEdit = PhotoEdit(image: image, source: src, start: start, slot: slot, vehicle: items[i].id)
         } else if let image = NSImage(data: photo.image) {
-            photoEdit = PhotoEdit(image: image, source: photo.image, start: [1, 0, 0], slot: slot)
+            photoEdit = PhotoEdit(image: image, source: photo.image, start: [1, 0, 0], slot: slot, vehicle: items[i].id)
         }
     }
 
     private func finishAdjust(_ edit: PhotoEdit, zoom: Double, dx: Double, dy: Double) {
         photoEdit = nil
-        guard let i = index, let rendered = JournalPortrait.render(edit.image, zoom: zoom, dx: dx, dy: dy) else { return }
+        guard let i = items.firstIndex(where: { $0.id == edit.vehicle }), let rendered = JournalPortrait.render(edit.image, zoom: zoom, dx: dx, dy: dy) else { return }
         let photo = VehiclePhoto(image: rendered, source: edit.source, crop: [zoom, dx, dy])
         if items[i].photos.indices.contains(edit.slot) {
             items[i].photos[edit.slot] = photo
@@ -13047,6 +13583,235 @@ struct ContactsSheet: View {
     }
 }
 
+// MARK: Attachments
+
+/// The kinds the Attachments page can show on their own.
+enum AttachmentKind: String, CaseIterable, Identifiable {
+    case picture = "Picture", pdf = "PDF", document = "Document", video = "Video", audio = "Audio", other = "Other"
+    var id: String { rawValue }
+    var plural: String {
+        switch self {
+        case .pdf: return "PDFs"
+        case .audio, .other: return rawValue
+        default: return rawValue + "s"
+        }
+    }
+
+    static let documentExtensions: Set<String> = [
+        "doc", "docx", "rtf", "rtfd", "odt", "pages", "xls", "xlsx", "ods", "numbers", "ppt", "pptx", "odp", "key", "epub"
+    ]
+
+    init(_ info: AttachmentInfo) {
+        if info.isVideo { self = .video }
+        else if info.isAudio { self = .audio }
+        else if info.isPDF { self = .pdf }
+        else if info.isTextFile || Self.documentExtensions.contains((info.name as NSString).pathExtension.lowercased()) { self = .document }
+        else if info.isImage { self = .picture }
+        else { self = .other }
+    }
+}
+
+/// One line on the Attachments page.
+struct AttachmentRow: Identifiable, Equatable {
+    let info: AttachmentInfo
+    let storeIndex: Int
+    let store: String
+    let kind: AttachmentKind
+    var id: UUID { info.id }
+    var name: String { info.name }
+    var size: Int { info.size }
+    var kindName: String { kind.rawValue }
+
+    static func all(files: [[AttachmentInfo]], stores: [String]) -> [AttachmentRow] {
+        files.enumerated().flatMap { index, list in
+            list.map { AttachmentRow(info: $0, storeIndex: index, store: stores.indices.contains(index) ? stores[index] : "", kind: AttachmentKind($0)) }
+        }
+    }
+
+    /// Every word of the search has to be in the name or the store's name.
+    static func matching(_ rows: [AttachmentRow], query: String, kind: AttachmentKind?, store: Int?) -> [AttachmentRow] {
+        let words = query.split(whereSeparator: \.isWhitespace).map(String.init)
+        return rows.filter { row in
+            (kind == nil || row.kind == kind) && (store == nil || row.storeIndex == store)
+                && words.allSatisfy { row.name.localizedCaseInsensitiveContains($0) || row.store.localizedCaseInsensitiveContains($0) }
+        }
+    }
+
+    /// "12 attachments, 3.1 MB"
+    static func summary(_ rows: [AttachmentRow]) -> String {
+        "\(rows.count) attachment\(rows.count == 1 ? "" : "s"), "
+            + ByteCountFormatter.string(fromByteCount: Int64(rows.reduce(0) { $0 + $1.size }), countStyle: .file)
+    }
+}
+
+/// Every attachment in every store, in one list. (Photos and wallet pictures have their own places.)
+struct AttachmentsSheet: View {
+    let rows: [AttachmentRow]
+    let stores: [String]
+    let saving: Bool
+    let thumbnail: (AttachmentInfo) -> NSImage
+    let onOpen: (AttachmentInfo) -> Void
+    let onGoToStore: (AttachmentRow) -> Void
+    let onExport: ([AttachmentInfo]) -> Void
+    let onMove: ([UUID], Int) -> Void
+    let onRemove: ([UUID]) -> Void
+
+    @ViewState private var query = ""
+    @ViewState private var kind: AttachmentKind?
+    @ViewState private var store: Int?
+    @ViewState private var selection = Set<UUID>()
+    @ViewState private var order = [KeyPathComparator(\AttachmentRow.name)]
+    @ViewState private var removing: [AttachmentRow] = []
+
+    private var shown: [AttachmentRow] {
+        AttachmentRow.matching(rows, query: query, kind: kind, store: store).sorted(using: order)
+    }
+
+    private var kindsInUse: [AttachmentKind] {
+        let used = Set(rows.map(\.kind))
+        return AttachmentKind.allCases.filter { used.contains($0) }
+    }
+
+    private var storesInUse: [Int] { Set(rows.map(\.storeIndex)).sorted() }
+
+    private func storeTitle(_ i: Int) -> String { stores.indices.contains(i) ? "\(i + 1). \(stores[i])" : "Store \(i + 1)" }
+
+    private func remove(_ targets: [AttachmentRow]) { if !targets.isEmpty { removing = targets } }
+
+    var body: some View {
+        let list = shown
+        // Only what is in the list now: something the search has hidden is never exported, moved or removed.
+        let chosen = list.filter { selection.contains($0.id) }
+        VStack(spacing: 0) {
+            HStack(spacing: 10) {
+                Text("Attachments").font(.headline)
+                if saving { ProgressView().controlSize(.small) }
+                Spacer()
+                filters
+            }
+            .padding(12)
+            Divider()
+            if rows.isEmpty {
+                placeholder("No attachments yet. Add them to a store, and they are all listed here.")
+            } else if list.isEmpty {
+                placeholder("Nothing matches.")
+            } else {
+                table(list)
+            }
+            Divider()
+            footer(list, chosen)
+        }
+        .frame(minWidth: 640, maxWidth: .infinity, minHeight: 480, maxHeight: .infinity)
+        .alert(removing.count > 1 ? "Remove \(removing.count) attachments?" : "Remove \u{201C}\(removing.first?.name ?? "")\u{201D}?",
+               isPresented: Binding(get: { !removing.isEmpty }, set: { if !$0 { removing = [] } })) {
+            Button("Remove", role: .destructive) {
+                onRemove(removing.map(\.id))
+                removing = []
+            }
+            Button("Cancel", role: .cancel) { removing = [] }
+        } message: {
+            Text("\(removing.count > 1 ? "They move" : "It moves") to Recently deleted, where \(removing.count > 1 ? "they" : "it") can be restored for \(VaultContent.trashDays) days.")
+        }
+    }
+
+    private func placeholder(_ text: String) -> some View {
+        VStack(spacing: 10) {
+            Image(systemName: "paperclip").font(.largeTitle).foregroundStyle(.secondary)
+            Text(text).foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    @ViewBuilder private var filters: some View {
+        Picker("Type", selection: $kind) {
+            Text("All types").tag(AttachmentKind?.none)
+            ForEach(kindsInUse) { Text($0.plural).tag(AttachmentKind?.some($0)) }
+        }
+        .labelsHidden().fixedSize()
+        Picker("Store", selection: $store) {
+            Text("All stores").tag(Int?.none)
+            ForEach(storesInUse, id: \.self) { Text(storeTitle($0)).tag(Int?.some($0)) }
+        }
+        .labelsHidden().fixedSize()
+        TextField("Search", text: $query).textFieldStyle(.roundedBorder).frame(width: 200)
+    }
+
+    private func table(_ list: [AttachmentRow]) -> some View {
+        Table(list, selection: $selection, sortOrder: $order) {
+            TableColumn("Name", value: \.name) { row in
+                HStack(spacing: 8) {
+                    Image(nsImage: thumbnail(row.info)).resizable().scaledToFit().frame(width: 28, height: 28)
+                    Text(row.name).lineLimit(1).truncationMode(.middle)
+                }
+                .help(row.name)
+            }
+            .width(min: 200, ideal: 380)
+            TableColumn("Type", value: \.kindName) { Text($0.kindName).foregroundStyle(.secondary) }
+                .width(min: 70, ideal: 90)
+            TableColumn("Size", value: \.size) { row in
+                Text(ByteCountFormatter.string(fromByteCount: Int64(row.size), countStyle: .file))
+                    .monospacedDigit().foregroundStyle(.secondary)
+            }
+            .width(min: 70, ideal: 90)
+            TableColumn("Store", value: \.store) { Text($0.store).lineLimit(1) }
+                .width(min: 90, ideal: 140)
+        }
+        .contextMenu(forSelectionType: UUID.self) { ids in
+            menu(for: list.filter { ids.contains($0.id) })
+        } primaryAction: { ids in
+            if ids.count == 1, let row = list.first(where: { ids.contains($0.id) }) { onOpen(row.info) }
+        }
+        .onDeleteCommand { remove(list.filter { selection.contains($0.id) }) }
+    }
+
+    @ViewBuilder private func menu(for targets: [AttachmentRow]) -> some View {
+        if let first = targets.first {
+            if targets.count == 1 {
+                Button(first.info.isVideo ? "Play video" : "Preview") { onOpen(first.info) }
+                    .disabled(!first.info.canPreview && !first.info.isVideo)
+                Button("Go to store") { onGoToStore(first) }
+            }
+            Button(targets.count > 1 ? "Export \(targets.count) attachments\u{2026}" : "Export\u{2026}") { onExport(targets.map(\.info)) }
+            moveMenu(targets)
+            Button(targets.count > 1 ? "Remove \(targets.count) attachments\u{2026}" : "Remove\u{2026}", role: .destructive) { remove(targets) }
+        }
+    }
+
+    private func moveMenu(_ targets: [AttachmentRow]) -> some View {
+        let from = Set(targets.map(\.storeIndex))
+        return Menu("Move to") {
+            ForEach(stores.indices.filter { from != [$0] }, id: \.self) { i in
+                Button(storeTitle(i)) { onMove(targets.map(\.id), i) }
+            }
+        }
+    }
+
+    private func footer(_ list: [AttachmentRow], _ chosen: [AttachmentRow]) -> some View {
+        HStack(spacing: 8) {
+            Text(footerText(list, chosen)).font(.callout).foregroundStyle(.secondary)
+            Spacer()
+            Button("Preview") { if let row = chosen.first { onOpen(row.info) } }
+                .disabled(chosen.count != 1 || !(chosen[0].info.canPreview || chosen[0].info.isVideo))
+            Button("Go to store") { if let row = chosen.first { onGoToStore(row) } }
+                .disabled(chosen.count != 1)
+            Button("Export\u{2026}") { onExport(chosen.map(\.info)) }
+                .disabled(chosen.isEmpty)
+            moveMenu(chosen).fixedSize()
+                .disabled(chosen.isEmpty)
+            Button("Remove\u{2026}") { remove(chosen) }
+                .disabled(chosen.isEmpty)
+        }
+        .disabled(saving)
+        .padding(10)
+    }
+
+    private func footerText(_ list: [AttachmentRow], _ chosen: [AttachmentRow]) -> String {
+        if !chosen.isEmpty { return "Selected: " + AttachmentRow.summary(chosen) }
+        if list.count < rows.count { return "Showing \(AttachmentRow.summary(list)), of \(rows.count)" }
+        return AttachmentRow.summary(rows)
+    }
+}
+
 // MARK: Wallet and reminders
 
 struct WalletSheet: View {
@@ -13159,6 +13924,8 @@ struct WalletSheet: View {
                     items[i].images.append(info)
                 }
                 if !infos.isEmpty { save() }      // so the encrypted files are never left without an owner
+            } else {
+                infos.forEach { Vault.deleteBlob(id: $0.id) }      // the item was deleted while they were being read
             }
             if let note { message = note } else if !infos.isEmpty { message = "Added \(infos.count) photo\(infos.count == 1 ? "" : "s")" }
             finished()
@@ -13873,8 +14640,8 @@ struct SettingsSheet: View {
 
 /// Lets the app delegate and the window ask the main screen whether edits are open but not saved,
 /// and ask it to save them. ContentView fills in the two closures when it appears.
-/// Changes made in Contacts, Vehicles, Wallet, Bookmarks and the Journal that are not on disk yet. They wait here
-/// while another save runs, and locking writes them first.
+/// Changes made in Notes, Contacts, Vehicles, Wallet, Bookmarks and the Journal that are not on disk yet. They wait here
+/// while another save runs, and locking or quitting writes them first.
 final class UnsavedSheets: ObservableObject {
     static let shared = UnsavedSheets()
     @Published private var changes: [String: (version: Int, apply: (inout VaultContent) -> Void)] = [:]
@@ -13932,13 +14699,12 @@ extension Binding {
 /// "Saved" or "Saving…" beside a tool's title. "Saved" only shows once nothing is waiting to reach the disk.
 struct SaveTick: View {
     var dirty: Bool
-    var usesQueue = true
     @ObservedObject private var queue = UnsavedSheets.shared
 
     var body: some View {
-        if ReadOnlyMode.isOn && (dirty || (usesQueue && !queue.isEmpty)) {
+        if ReadOnlyMode.isOn && (dirty || !queue.isEmpty) {
             Text("Read-only: not saved").font(.caption).foregroundStyle(.orange)
-        } else if dirty || (usesQueue && !queue.isEmpty) {
+        } else if dirty || !queue.isEmpty {
             Text("Saving\u{2026}").font(.caption).foregroundStyle(.orange)
         } else {
             Label("Saved", systemImage: "checkmark.circle.fill").font(.caption).foregroundStyle(.green)
@@ -13974,6 +14740,66 @@ final class UnsavedGate {
         case .alertSecondButtonReturn: return .discard
         default: return .cancel
         }
+    }
+
+    /// The last changes are not in the vault file (nil: still being saved). True if you want to quit all the same.
+    func askToQuit(_ result: LastSave?) -> Bool {
+        NSApp.activate(ignoringOtherApps: true)
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        let asItWas = " Your vault stays as it was when it was last saved."
+        if case .aside(let name)? = result {
+            alert.messageText = "Something else changed your vault file."
+            alert.informativeText = LastSave.asideText(name)
+        } else if result == nil {
+            alert.messageText = "Mizzle Vault is still saving."
+            alert.informativeText = "If you quit now, what it is still saving is lost." + asItWas
+        } else {
+            alert.messageText = "Your last changes could not be saved."
+            alert.informativeText = "If you quit now, they are lost." + asItWas
+        }
+        alert.addButton(withTitle: "Don\u{2019}t quit")
+        alert.addButton(withTitle: "Quit anyway")
+        return alert.runModal() == .alertSecondButtonReturn
+    }
+}
+
+/// What became of the last changes as the vault locked or the app quit.
+enum LastSave: Equatable {
+    case saved
+    case aside(String)          // the vault file had been changed by something else, so they are in this file beside it
+    case failed
+
+    static func asideText(_ name: String) -> String {
+        "Something else had changed the vault file, so it was left as it is. Your last changes are in \u{201C}\(name)\u{201D}, in the same folder. It opens with the same password."
+    }
+}
+
+/// Asks the main screen to write everything that is not on disk yet, because the app is quitting.
+final class QuitRequest {
+    let saveEdits: Bool                         // also the store or page open for editing
+    var received = false
+    var macIsWaiting = false                    // the Mac was told the answer comes later
+    private(set) var answer: Bool?              // true: quit
+    private var asking = false
+
+    init(saveEdits: Bool) { self.saveEdits = saveEdits }
+
+    func finished(_ result: LastSave) { if result == .saved { give(true) } else { ask(result) } }
+    func stalled() { ask(nil) }
+
+    private func ask(_ result: LastSave?) {
+        guard answer == nil, !asking else { return }
+        asking = true
+        let quit = UnsavedGate.shared.askToQuit(result)
+        asking = false
+        give(quit)
+    }
+
+    private func give(_ quit: Bool) {
+        guard answer == nil else { return }
+        answer = quit
+        if macIsWaiting { NSApp.reply(toApplicationShouldTerminate: quit) }
     }
 }
 
@@ -14050,6 +14876,7 @@ struct ContentView: View {
     @ViewState private var draftNames: [String] = []
     @ViewState private var showDiscardAllConfirm = false
     @ViewState private var lockingAfterSave = false
+    @ViewState private var keepEditsOnLock = false             // an automatic lock could not save the open edits yet
     @ViewState private var wasLocked = true            // so "unlocking opens chosen vaults" runs once per unlock
     @ViewState private var errorMessage: String? = (Vault.isCustomLocation && !Vault.exists)
         ? "No saved file was found at your chosen location (is the drive connected?). Reconnect it, choose an existing file, or set up a new one here."
@@ -14104,7 +14931,6 @@ struct ContentView: View {
     @ViewState private var duplicateTarget: Int?               // the store a duplicate is waiting to be written into
     @ViewState private var isSaving = false
     @ViewState private var lockWaiting = false                  // a lock was asked for and waits for the running save
-    @ViewState private var queuedNotes: NotesChange?             // the newest notes, waiting for a save in progress to finish
     @ViewState private var exportSheet: ExportSheet?            // encrypted-export password prompt / viewer
     @ViewState private var showPasswords = false                // the Passwords page is open instead of a store
     @ViewState private var passwordsEditing = false
@@ -14126,6 +14952,7 @@ struct ContentView: View {
     @ViewState private var lockedKeyfileName = ""
     @ViewState private var isCovered = false                    // Mizzle is in the background: hide the window contents
     @ViewState private var showFindReplace = false
+    @ViewState private var replaceUndo: ReplaceUndo?
     @ViewState private var findText = ""
     @ViewState private var replaceText = ""
     @ViewState private var findCaseSensitive = false
@@ -14237,10 +15064,8 @@ struct ContentView: View {
             guard let request = note.object as? Moffer.VaultPasswordRequest else { return }
             saveVaultPassword(id: request.id, name: request.name, password: request.password)
         }
-        .onReceive(NotificationCenter.default.publisher(for: .mizzleSaveOpenEdits)) { note in
-            guard let request = note.object as? SaveEditsRequest else { return }
-            saveOpenEdits(then: request.done, failed: request.failed)
-        }
+        .onReceive(NotificationCenter.default.publisher(for: .mizzleSaveOpenEdits)
+            .merge(with: NotificationCenter.default.publisher(for: .mizzleSaveBeforeQuit))) { saveWhenAsked($0) }
         .onAppear(perform: applyQuickLockHotKey)
         .onChange(of: quickLockHotKey) { _ in applyQuickLockHotKey() }
         .onReceive(NotificationCenter.default.publisher(for: .mizzleQuickLock)) { _ in quickLock() }
@@ -14653,6 +15478,7 @@ struct ContentView: View {
             railButton("Notes", "note.text", .notes)
             railButton("Journal", "book", .journal)
             railButton("Photos", "photo.on.rectangle", .photos)
+            railButton("Attachments", "paperclip", .attachments)
             railButton("Contacts", "person.2", .contacts)
             railButton("Wallet", "creditcard", .wallet)
             railButton("Vehicles", "car", .vehicles)
@@ -14680,7 +15506,7 @@ struct ContentView: View {
         } label: {
             VStack(spacing: 4) {
                 Image(systemName: symbol).font(.title3)
-                Text(title).font(.caption)
+                Text(title).font(.caption).lineLimit(1).minimumScaleFactor(0.8)
             }
             .frame(width: 66, height: 48)
             .background(RoundedRectangle(cornerRadius: 8).fill(Color.accentColor.opacity(chosen ? 0.2 : 0)))
@@ -14713,6 +15539,7 @@ struct ContentView: View {
         toolSheet = nil
         showClipPanel = false
         activeTool = tool
+        flushSheetChanges()      // tries again if an earlier save failed
     }
 
     private func closeTool() {
@@ -14858,14 +15685,14 @@ struct ContentView: View {
                     Button("Remove", role: .destructive, action: removeCurrentStore)
                     Button("Cancel", role: .cancel) {}
                 } message: {
-                    Text("The store's text is deleted for good and cannot be brought back. Its attachments move to Recently deleted for \(VaultContent.trashDays) days.")
+                    Text("The store's text, logins and version history are deleted for good and cannot be brought back. Its attachments move to Recently deleted for \(VaultContent.trashDays) days.")
                 }
             .alert("Import \(pendingCSV?.count ?? 0) entr\(pendingCSV?.count == 1 ? "y" : "ies") into \(content.names.indices.contains(selectedTab) ? content.names[selectedTab] : "this store")?",
                        isPresented: Binding(get: { pendingCSV != nil }, set: { if !$0 { pendingCSV = nil } })) {
                     Button("Import", action: commitCSVImport)
                     Button("Cancel", role: .cancel) { pendingCSV = nil }
                 } message: {
-                    Text("\"\(pendingCSVName)\" is not encrypted. After importing, delete that file (and empty the Trash) so the passwords do not stay on disk in plain text.\(pendingCSV?.logins.isEmpty == true ? " The columns were not recognised, so the rows are added as plain, visible text." : "")")
+                    Text(csvImportText)
                 }
 
             if isReadOnly {
@@ -14907,7 +15734,7 @@ struct ContentView: View {
                 if isEditing {
                     Button("Cancel", action: cancelEdit)
                         .keyboardShortcut(.cancelAction)          // Esc
-                        .help("Discard changes since the last save (Esc)")
+                        .help("Discard changes since the last save (Esc). Asks first if there are any.")
                     Button("Find & replace") { showFindReplace.toggle() }
                         .help("Find and replace in the text you are editing (⌘F)")
                     Spacer()
@@ -14947,6 +15774,7 @@ struct ContentView: View {
                         Button("Journal…") { openJournal() }
                         Button("Photos…") { photosButtonAction() }
                             .disabled(isEditing)
+                        Button("Attachments…") { showTool(.attachments) }
                         Button("Contacts…") { showTool(.contacts) }
                         Button("Wallet and reminders…") { showTool(.wallet) }
                         Button("Voice memo…") { toolSheet = .voice }
@@ -14986,11 +15814,11 @@ struct ContentView: View {
         .padding()
         .disabled(isSaving)
         .background { shortcutButtons }
-        .alert("Discard changes to all stores?", isPresented: $showDiscardAllConfirm) {
-            Button("Discard", role: .destructive, action: endEditing)
+        .alert(isEditingAll ? "Discard changes to all stores?" : "Discard your changes?", isPresented: $showDiscardAllConfirm) {
+            Button("Discard", role: .destructive, action: discardEdits)
             Button("Keep editing", role: .cancel) {}
         } message: {
-            Text("Everything you typed since the last save, in every store, will be lost.")
+            Text("Everything you typed since the last save\(isEditingAll ? ", in every store," : "") will be lost.")
         }
         .alert(selectedAttachmentIDs.count > 1 ? "Remove \(selectedAttachmentIDs.count) attachments?" : "Remove this attachment?",
                isPresented: $showRemoveConfirm) {
@@ -15015,13 +15843,13 @@ struct ContentView: View {
             }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("The store's text is emptied (the old text stays in the version history)\(content.files[selectedTab].isEmpty ? "" : " and, if you choose, its attachments move to Recently deleted"). The store's name is kept.")
+            Text("The store's text is emptied (\(content.texts[selectedTab].utf8.count > VaultContent.maxSnapshotBytes ? "it is too long for the version history, so it is gone for good" : "the old text stays in the version history"))\(content.files[selectedTab].isEmpty ? "" : " and, if you choose, its attachments move to Recently deleted"). The store's name is kept.")
         }
         .alert("Replace \(duplicateTarget.map { content.names[$0] } ?? "this store")?", isPresented: $showDuplicateConfirm) {
             Button("Replace", role: .destructive, action: runDuplicate)
             Button("Cancel", role: .cancel) { duplicateTarget = nil }
         } message: {
-            Text("That store already has content. Its text and attachments will be replaced by a copy of \(content.names[selectedTab]). It cannot be undone.")
+            Text("That store already has content. Its text and attachments will be replaced by copies from \(content.names[selectedTab]). The old text stays in the version history if it isn\u{2019}t very long, and the old attachments move to Recently deleted. Logins are not copied, and the ones already there stay.")
         }
         .alert("Re-encrypt everything?", isPresented: $showReencryptConfirm) {
             Button("Re-encrypt") { runReencrypt(password: sessionPassword, second: sessionSecond) {} }
@@ -15118,11 +15946,34 @@ struct ContentView: View {
     }
 
     private func cancelEdit() {
-        if isEditingAll && hasUnsavedChanges {
-            showDiscardAllConfirm = true      // many stores could be affected, so ask first
+        // Esc in the Find bar closes the bar, not the store.
+        if showFindReplace, let event = NSApp.currentEvent, event.type == .keyDown, event.keyCode == 53 {
+            showFindReplace = false
+            return
+        }
+        if hasUnsavedChanges {
+            showDiscardAllConfirm = true
             return
         }
         endEditing()
+    }
+
+    private func cancelPasswordsEdit() {
+        if passwordsDraft != content.passwordsText {
+            showDiscardAllConfirm = true
+        } else {
+            discardEdits()
+        }
+    }
+
+    private func discardEdits() {
+        if passwordsEditing {
+            passwordsEditing = false
+            passwordsDraft = ""
+            showDiscardAllConfirm = false
+        } else {
+            endEditing()
+        }
     }
 
     /// Leaves edit mode (single or all) without saving anything.
@@ -15132,6 +15983,7 @@ struct ContentView: View {
         draftTexts = []
         draftNames = []
         draftEntries = []
+        replaceUndo = nil
         showDiscardAllConfirm = false
         errorMessage = nil
     }
@@ -15586,42 +16438,36 @@ struct ContentView: View {
         }
     }
 
-    /// Called as the vault locks: writes any pin change, and any text in the Notes window, that has not reached the
-    /// disk yet. Returns false only if notes could not be saved.
-    private func saveLastChangesBeforeLock() -> Bool {
+    /// Called as the vault locks or the app quits: writes any pin change, and anything changed in the tools, that has
+    /// not reached the disk yet. With `openEdits` the store or page open for editing goes in too.
+    /// If something else changed the vault file it is left alone, and the changes go into a new file beside it: only you
+    /// can choose to overwrite. Only call this while nothing is being saved.
+    private func saveLastChanges(openEdits: Bool = false) -> LastSave {
         pinSaveTask?.cancel()
         pinSaveTask = nil
         let pinsWaiting = pinsDirty
-        let notesWaiting = UnsavedNotes.shared.waiting ?? queuedNotes
         let sheetsWaiting = !UnsavedSheets.shared.isEmpty
-        guard mode == .unlocked, !VaultSession.shared.readOnly, pinsWaiting || notesWaiting != nil || sheetsWaiting else {
+        let editsWaiting = openEdits && hasOpenEdits
+        guard mode == .unlocked, !VaultSession.shared.readOnly, pinsWaiting || sheetsWaiting || editsWaiting else {
             pinsDirty = false
-            UnsavedNotes.shared.waiting = nil
-            queuedNotes = nil
-            return true
+            return .saved
         }
         var updated = content
+        if editsWaiting { updated = contentWithOpenEdits().recordingHistory(from: content) }
         if pinsWaiting { updated.pinnedClips = currentPins() }
-        if let notesWaiting { updated.notes = notesWaiting.merged(into: content.notes) }
         _ = UnsavedSheets.shared.apply(to: &updated)
         // The waiting changes are only cleared once they are safely written, so a failed save reports the loss
         // instead of dropping pinned clips silently.
-        var saved = false
         do {
             try Vault.save(content: updated, password: sessionPassword, second: sessionSecond)
-            saved = true
-        } catch VaultError.changedOnDisk where notesWaiting != nil || sheetsWaiting {
-            // Nobody can be asked now. A forced save keeps the other version beside the vault ("...conflict-<date>").
-            saved = (try? Vault.save(content: updated, password: sessionPassword, second: sessionSecond, force: true)) != nil
-        } catch {
-            saved = false
-        }
-        if saved {
             pinsDirty = false
-            UnsavedNotes.shared.waiting = nil
-            queuedNotes = nil
+            return .saved
+        } catch VaultError.changedOnDisk where sheetsWaiting || editsWaiting {
+            guard let file = try? Vault.saveAside(content: updated, password: sessionPassword, second: sessionSecond) else { return .failed }
+            return .aside(file.lastPathComponent)
+        } catch {
+            return .failed
         }
-        return saved
     }
 
     /// Copies just the text that is selected in the store view, by sending the standard Copy command to
@@ -16005,6 +16851,7 @@ struct ContentView: View {
             name = String((updated.names[i] + " copy").prefix(12 - suffix.count)) + suffix
             k += 1
         }
+        updated.storesMoved { $0 > i ? $0 + 1 : $0 }
         insertCopy(&updated.names, name)
         let textCopy = updated.texts[i]
         let colorCopy = updated.colors.indices.contains(i) ? updated.colors[i] : 0
@@ -16098,6 +16945,11 @@ struct ContentView: View {
         func move<T>(_ array: inout [T]) {
             let item = array.remove(at: from)
             array.insert(item, at: to)
+        }
+        updated.storesMoved { i in
+            if i == from { return to }
+            if from < i && i <= to { return i - 1 }
+            return to <= i && i < from ? i + 1 : i
         }
         move(&updated.names)
         move(&updated.texts)
@@ -16250,7 +17102,7 @@ struct ContentView: View {
             // The attachments go to "Recently deleted"; their encrypted files stay until that expires.
             let now = Date()
             for info in updated.files[store] {
-                updated.trash.append(TrashedAttachment(info: info, storeName: updated.names[store], deletedAt: now))
+                updated.trash.append(TrashedAttachment(info: info, storeName: updated.names[store], deletedAt: now, store: store))
             }
             updated.files[store] = []
         }
@@ -16461,6 +17313,10 @@ struct ContentView: View {
         .background(.quaternary.opacity(0.25))
         .clipShape(RoundedRectangle(cornerRadius: 8))
         .dropDestination(for: URL.self) { urls, _ in
+            guard !isEditing, !isSaving else {
+                showNotice(isEditing ? "Save or cancel your edits first, then drop the files again." : "Mizzle Vault is busy. Drop the files again in a moment.")
+                return false
+            }
             addAttachments(urls)
             return true
         }
@@ -16861,11 +17717,11 @@ struct ContentView: View {
             // The backup waits for this save, so it copies the vault as it is now (as before).
             persist(purged, history: false) {
                 expired.forEach { Vault.deleteBlob(id: $0) }
-                runDueBackup()
+                settleThenBackUp()
             }
         }
         indexAttachmentContents(in: loaded, reset: true)
-        if !isReadOnly && !needsPurgeSave { runDueBackup() }
+        if !isReadOnly && !needsPurgeSave { settleThenBackUp() }
     }
 
     /// The name that will actually be stored for the current draft (trimmed, at most 12 characters;
@@ -16890,23 +17746,39 @@ struct ContentView: View {
         return draftText != content.texts[selectedTab] || storedDraftName != content.names[selectedTab] || entriesHaveDraftChanges
     }
 
+    /// The vault with whatever is open for editing (the Private page, every store, or one store) put in.
+    private func contentWithOpenEdits() -> VaultContent {
+        var updated = content
+        if passwordsEditing {
+            updated.passwordsText = passwordsDraft
+        } else if isEditingAll {
+            let n = content.storeCount
+            guard draftTexts.count == n, draftNames.count == n else { return updated }
+            for i in 0..<n {
+                updated.texts[i] = draftTexts[i]
+                updated.names[i] = storedName(draftNames[i], for: i)
+            }
+        } else if isEditing {
+            updated.texts[selectedTab] = draftText
+            updated.names[selectedTab] = storedDraftName
+            if draftEntries.count == entryList.count {
+                while updated.entries.count < updated.storeCount { updated.entries.append([]) }
+                var merged = draftEntries
+                for k in merged.indices where merged[k].password != entryList[k].password {
+                    merged[k].recordPasswordChange(from: entryList[k].password)
+                    if !merged[k].password.isEmpty { merged[k].changed = Date() }
+                }
+                updated.entries[selectedTab] = merged
+            }
+        }
+        return updated
+    }
+
     /// Saves the draft to the vault. With `close: false` the editor stays open (and the vault stays unlocked),
     /// so you can save as you go; Cancel then only discards what you typed since the last save.
     private func saveEdit(close: Bool, then after: (() -> Void)? = nil, onFailure: (() -> Void)? = nil) {
         if isEditingAll { saveAll(close: close, then: after, onFailure: onFailure); return }
-        var updated = content
-        updated.texts[selectedTab] = draftText
-        updated.names[selectedTab] = storedDraftName
-        if draftEntries.count == entryList.count {
-            while updated.entries.count < updated.storeCount { updated.entries.append([]) }
-            var merged = draftEntries
-            for k in merged.indices where merged[k].password != entryList[k].password {
-                merged[k].recordPasswordChange(from: entryList[k].password)
-                if !merged[k].password.isEmpty { merged[k].changed = Date() }
-            }
-            updated.entries[selectedTab] = merged
-        }
-        persistCore(updated, then: {
+        persistCore(contentWithOpenEdits(), then: {
             if close {
                 isEditing = false
                 draftEntries = []
@@ -16924,12 +17796,7 @@ struct ContentView: View {
         let n = content.storeCount
         guard draftTexts.count == n, draftNames.count == n else { return }
         if close && !hasUnsavedChanges { endEditing(); after?(); return }
-        var updated = content
-        for i in 0..<n {
-            updated.texts[i] = draftTexts[i]
-            updated.names[i] = storedName(draftNames[i], for: i)
-        }
-        persistCore(updated, then: {
+        persistCore(contentWithOpenEdits(), then: {
             if close {
                 endEditing()
             } else {
@@ -16959,9 +17826,7 @@ struct ContentView: View {
         }
         guard hasOpenEdits else { then(); return }
         if passwordsEditing {
-            var updated = content
-            updated.passwordsText = passwordsDraft
-            persistCore(updated, history: false, then: {
+            persistCore(contentWithOpenEdits(), history: false, then: {
                 passwordsEditing = false
                 passwordsDraft = ""
                 then()
@@ -16969,6 +17834,26 @@ struct ContentView: View {
         } else {
             saveEdit(close: true, then: then, onFailure: failed)
         }
+    }
+
+    /// The close button asks for the open edits to be saved; quitting asks for everything.
+    private func saveWhenAsked(_ note: Notification) {
+        if let request = note.object as? SaveEditsRequest {
+            saveOpenEdits(then: request.done, failed: request.failed)
+        } else if let request = note.object as? QuitRequest {
+            request.received = true
+            saveBeforeQuit(request)
+        }
+    }
+
+    /// Writes whatever is not on disk yet, once any running save has finished.
+    private func saveBeforeQuit(_ request: QuitRequest) {
+        if isSaving {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { saveBeforeQuit(request) }
+            return
+        }
+        guard request.answer == nil else { return }
+        request.finished(saveLastChanges(openEdits: request.saveEdits))
     }
 
     /// The Lock button and the menu bar Lock: ask first if edits are open.
@@ -16991,14 +17876,16 @@ struct ContentView: View {
         guard !lockingAfterSave else { return }
         lockingAfterSave = true
         var done = false
-        let finish: () -> Void = {
+        let finish: (Bool) -> Void = { saved in
             if done { return }
             done = true
             lockingAfterSave = false
-            if mode != .locked { lock(reason: reason) }
+            guard mode != .locked else { return }
+            keepEditsOnLock = !saved      // locking tries once more, and says so if that fails too
+            lock(reason: reason)
         }
-        saveOpenEdits(then: finish, failed: finish)
-        DispatchQueue.main.asyncAfter(deadline: .now() + wait) { finish() }
+        saveOpenEdits(then: { finish(true) }, failed: { finish(false) })
+        DispatchQueue.main.asyncAfter(deadline: .now() + wait) { finish(false) }
     }
 
     private func installUnsavedGate() {
@@ -17280,23 +18167,66 @@ struct ContentView: View {
         }
     }
 
-    /// Makes a scheduled backup if one is due.
-    private func runDueBackup() {
-        guard BackupManager.isDue() else { return }
+    /// After a restore some files may be here twice, because the backup's copy differed. Now that the vault is open, the
+    /// one that can be opened is kept. Then a backup is made, if one is due.
+    private func settleThenBackUp() {
+        let listed = Set(content.storedFiles.map(\.id))
+        let key = SymmetricKey(data: content.attachmentKey)
+        let kind = VaultSession.shared.cipherKind
+        let folders = [Vault.attachmentsFolder, Vault.photosFolder]
         Task { @MainActor in
-            let result = try? await Task.detached(priority: .utility) { try BackupManager.run() }.value
-            if let result, mode == .unlocked { logActivity("Backup", "\(result.version), \(result.copied) new files") }
+            let result = await Task.detached(priority: .userInitiated) { () -> (repaired: Int, unsure: Int) in
+                var total = (repaired: 0, unsure: 0)
+                try? BackupManager.exclusively {
+                    for folder in folders {
+                        let one = BackupManager.settle(folder: folder, listed: listed) { data, id in
+                            (try? VaultCipher.open(data, using: key, kind: kind, authenticating: Data(id.uuidString.utf8))) != nil
+                        }
+                        total.repaired += one.repaired
+                        total.unsure += one.unsure
+                    }
+                }
+                return total
+            }.value
+            guard mode == .unlocked else { return }
+            if result.repaired > 0 {
+                PhotoThumbCache.shared.removeAll()
+                showNotice("Repaired \(result.repaired) damaged file\(result.repaired == 1 ? "" : "s") from the backup you restored.")
+            }
+            if result.unsure > 0 {
+                errorMessage = "\(result.unsure) file\(result.unsure == 1 ? "" : "s") could not be opened, here or in the backup you restored. Tools > Check vault integrity shows which. Another backup may have a good copy."
+            }
+            runDueBackup()
         }
     }
 
-    private func verifyBackup(_ url: URL, _ done: @escaping (String) -> Void) {
+    /// Makes a scheduled backup if one is due.
+    private func runDueBackup() {
+        guard BackupManager.isDue() else {
+            if let problem = BackupManager.problemToShow() { errorMessage = problem }      // from when the vault was locked
+            return
+        }
+        let expected = content.storedFiles
+        Task { @MainActor in
+            let result = await Task.detached(priority: .utility) { BackupManager.runScheduled(expected: expected) }.value
+            guard mode == .unlocked else { return }
+            if let result { logActivity("Backup", "\(result.version), \(result.copied) new files") }
+            if let problem = BackupManager.problemToShow() { errorMessage = problem }
+        }
+    }
+
+    /// Calls `report` with how far it is, and once more with the result and `true`.
+    private func verifyBackup(_ url: URL, _ report: @escaping (String, Bool) -> Void) {
         let pw = sessionPassword
         let sec = sessionSecond
         Task { @MainActor in
             let text = await Task.detached(priority: .userInitiated) {
-                BackupManager.verify(version: url, password: pw, second: sec)
+                BackupManager.verify(version: url, password: pw, second: sec) { n, total in
+                    guard n % 25 == 0 else { return }
+                    DispatchQueue.main.async { report("Checking \(n) of \(total)\u{2026}", false) }
+                }
             }.value
-            done(text)
+            report(text, true)
         }
     }
 
@@ -17305,8 +18235,6 @@ struct ContentView: View {
         toolSheet = nil
         pinSaveTask?.cancel()
         pinsDirty = false
-        UnsavedNotes.shared.waiting = nil
-        queuedNotes = nil
         UnsavedSheets.shared.reset()      // nothing from before the restore may be written over it
         if mode == .unlocked || mode == .changePassword {
             lockNow(reason: "Restored from a backup. Unlock with the password that belongs to that backup.")
@@ -17822,18 +18750,25 @@ struct ContentView: View {
 
     /// Unlocked screen: move the saved file somewhere else.
     private func moveStorage() {
-        guard let url = pickSaveLocation() else { return }
+        guard mode == .unlocked, !isSaving, let url = pickSaveLocation(), !isSaving else { return }
         let oldPath = Vault.fileURL.path
-        do {
-            try Vault.moveFile(to: url)
-            storagePath = Vault.fileURL.path
-            if biometricEnabled {
-                BiometricUnlock.remove(path: oldPath)
-                refreshBiometricCredentials()
+        busyMessage = "Moving your vault\u{2026}"
+        isSaving = true
+        Task { @MainActor in
+            do {
+                try await Task.detached(priority: .userInitiated) {
+                    try BackupManager.exclusively { try Vault.moveFile(to: url) }
+                }.value
+                storagePath = Vault.fileURL.path
+                if biometricEnabled {
+                    BiometricUnlock.remove(path: oldPath)
+                    refreshBiometricCredentials()
+                }
+                errorMessage = nil
+            } catch {
+                errorMessage = "Could not move the file: \(error.localizedDescription) Your vault is still where it was."
             }
-            errorMessage = nil
-        } catch {
-            errorMessage = "Could not move the file: \(error.localizedDescription)"
+            isSaving = false
         }
     }
 
@@ -17866,12 +18801,14 @@ struct ContentView: View {
     private func lockNow(reason: String? = nil) {
         Moffer.Runtime.mizzleLocked()         // also closes the vaults, if that is switched on in Vault settings
         photoUndo = nil
-        let lastChangesSaved = saveLastChangesBeforeLock()
+        let lastSave = saveLastChanges(openEdits: keepEditsOnLock)
+        keepEditsOnLock = false
         // After the last changes are saved, so the scheduled backup holds them too.
-        if BackupManager.isDue() { Task.detached(priority: .utility) { _ = try? BackupManager.run() } }
+        if BackupManager.isDue() {
+            let expected = content.storedFiles
+            Task.detached(priority: .utility) { _ = BackupManager.runScheduled(expected: expected) }
+        }
         // Whatever was not saved must not carry over into the next vault that is opened.
-        UnsavedNotes.shared.waiting = nil
-        queuedNotes = nil
         pinsDirty = false
         UnsavedSheets.shared.reset()
         toolSheet = nil
@@ -17885,6 +18822,7 @@ struct ContentView: View {
         lockedKeyfileHash = nil
         lockedKeyfileName = ""
         showFindReplace = false
+        replaceUndo = nil
         findText = ""
         replaceText = ""
         showRemoveStoreConfirm = false
@@ -17933,39 +18871,27 @@ struct ContentView: View {
         draftEntries = []
         showDiscardAllConfirm = false
         mode = .locked
-        if !lastChangesSaved {
-            errorMessage = "Mizzle Vault locked, but your last changes could not be saved."
+        switch lastSave {
+        case .saved: break
+        case .aside(let name): errorMessage = "Mizzle Vault locked. " + LastSave.asideText(name)
+        case .failed: errorMessage = "Mizzle Vault locked, but your last changes could not be saved."
         }
     }
 
     // MARK: - Saving in the background
 
-    /// Encrypts and saves `updated` without freezing the window (key derivation and large attachments take
-    /// a moment). Only once the file is safely written does `content` change and `onSuccess` run.
-    /// Saves the notes. If another save is still running, the newest notes wait and are saved as soon as it finishes,
-    /// so a quick autosave is never lost.
+    /// Saves the notes, the same way as the other tools: they are held until they are safely written. A quick note that
+    /// arrives meanwhile is kept.
     private func saveNotes(_ notes: NotesChange) {
         guard mode == .unlocked else { return }      // already locked: `lock` has saved them
-        queuedNotes = notes
-        flushQueuedNotes()
-    }
-
-    private func flushQueuedNotes() {
-        guard let notes = queuedNotes, mode == .unlocked else { return }
-        if isSaving {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { flushQueuedNotes() }
-            return
-        }
-        queuedNotes = nil
-        var updated = content
-        updated.notes = notes.merged(into: content.notes)
-        persist(updated, history: false)
+        UnsavedSheets.shared.note("notes") { $0.notes = notes.merged(into: $0.notes) }
+        flushSheetChanges()
     }
 
     /// The journal view. It lives in its own window, so it can be dragged around and resized.
     private func makeJournalSheet(onClose: @escaping () -> Void) -> JournalSheet {
         JournalSheet(
-            entries: content.journal,
+            entries: latestContent.journal,
             albums: content.albums,
             attachmentRefs: content.files.enumerated().flatMap { index, list in
                 list.map { JournalAttachmentRef(info: $0, store: content.names[index]) }
@@ -17973,9 +18899,9 @@ struct ContentView: View {
             wallet: content.wallet,
             storeNames: content.names,
             keyData: content.attachmentKey,
-            portrait: content.journalPortrait,
-            portraitSource: content.journalPortraitSource,
-            portraitCrop: content.journalPortraitCrop,
+            portrait: latestContent.journalPortrait,
+            portraitSource: latestContent.journalPortraitSource,
+            portraitCrop: latestContent.journalPortraitCrop,
             onSavePortrait: { data, source, crop in
                 guard mode == .unlocked else { return }
                 UnsavedSheets.shared.note("journalPortrait") {
@@ -18010,6 +18936,14 @@ struct ContentView: View {
             onClose: onClose)
     }
 
+    /// The vault with the tools' waiting changes put in, so a tool reopened during a save starts from what you last typed.
+    private var latestContent: VaultContent {
+        guard !UnsavedSheets.shared.isEmpty else { return content }
+        var latest = content
+        _ = UnsavedSheets.shared.apply(to: &latest)
+        return latest
+    }
+
     private func bringMainWindowForward() {
         NSApp.activate(ignoringOtherApps: true)
         PreviewWindowController.shared.mainWindows.first?.makeKeyAndOrderFront(nil)
@@ -18024,6 +18958,8 @@ struct ContentView: View {
         content.albums.reduce(0) { $0 + $1.photos.count } + content.wallet.count + content.files.reduce(0) { $0 + $1.count }
     }
 
+    /// Encrypts and saves `updated` without freezing the window (key derivation and large attachments take
+    /// a moment). Only once the file is safely written does `content` change and `onSuccess` run.
     private func persist(_ updated: VaultContent, note: String? = nil, history: Bool = true, force: Bool = false,
                          then onSuccess: @escaping () -> Void = {}) {
         persistCore(updated, note: note, history: history, force: force, then: onSuccess, onFailure: nil)
@@ -18405,8 +19341,9 @@ struct ContentView: View {
         busyMessage = "Exporting \(count) photos\u{2026}"
         isSaving = true
         Task { @MainActor in
-            let result = await Task.detached(priority: .userInitiated) { () -> (done: Int, failed: [String]) in
+            let result = await Task.detached(priority: .userInitiated) { () -> (done: Int, failed: [String], keptLocation: Int) in
                 var done = 0
+                var kept = 0
                 var failed: [String] = []
                 var usedFolders = Set<String>()
                 for album in albums {
@@ -18430,7 +19367,12 @@ struct ContentView: View {
                         let destination = Self.freeExportURL(for: info.name, in: dir, taken: &taken)
                         do {
                             var data = try Vault.readBlob(id: info.id, keyData: keyData)
-                            if stripLocation { data = PhotoMeta.withoutLocation(data).data }
+                            if stripLocation {
+                                // As when exporting a few: left out, never written with its location in it.
+                                let cleaned = PhotoMeta.withoutLocation(data)
+                                if cleaned.failed { kept += 1; continue }
+                                data = cleaned.data
+                            }
                             try data.write(to: destination, options: .atomic)
                             done += 1
                         } catch {
@@ -18438,16 +19380,19 @@ struct ContentView: View {
                         }
                     }
                 }
-                return (done, failed)
+                return (done, failed, kept)
             }.value
             if mode != .locked {
-                if result.failed.isEmpty {
+                let leftOut = result.keptLocation == 0 ? "" : " Left out \(result.keptLocation) whose location could not be removed."
+                if result.failed.isEmpty && !leftOut.isEmpty {
+                    errorMessage = "Exported \(result.done) of \(count)." + leftOut
+                } else if result.failed.isEmpty {
                     errorMessage = nil
                     showNotice("Exported \(result.done) photos to \"\(folder.lastPathComponent)\".")
                 } else {
                     let preview = result.failed.prefix(5).joined(separator: ", ")
                     let extra = result.failed.count > 5 ? " (+\(result.failed.count - 5) more)" : ""
-                    errorMessage = "Exported \(result.done) of \(count). Failed: \(preview)\(extra)."
+                    errorMessage = "Exported \(result.done) of \(count). Failed: \(preview)\(extra)." + leftOut
                 }
             }
             isSaving = false
@@ -18625,10 +19570,11 @@ struct ContentView: View {
         let scratch = fm.temporaryDirectory.appendingPathComponent("MizzleRestore-" + UUID().uuidString, isDirectory: true)
         defer { try? fm.removeItem(at: scratch) }
         do {
-            try await Task.detached(priority: .userInitiated) {
+            let differing = try await Task.detached(priority: .userInitiated) {
                 try Vault.unpackEverything(from: file, password: password, into: scratch)
+                return BackupManager.differing(from: scratch.appendingPathComponent("Vault.mzl"))
             }.value
-            try BackupManager.restoreFull(folder: scratch, applySettings: info.hasSettings)
+            try BackupManager.restoreFull(folder: scratch, applySettings: info.hasSettings, differing: differing)
             exportSheet = nil
             backupRestored()
             return nil
@@ -18737,15 +19683,25 @@ struct ContentView: View {
     }
 
     private func removeSelectedAttachment() {
-        let ids = Set(content.files[selectedTab].map(\.id)).intersection(selectedAttachmentIDs)
+        removeAttachments(Set(content.files[selectedTab].map(\.id)).intersection(selectedAttachmentIDs))
+    }
+
+    /// Removes attachments from whichever stores they are in.
+    private func removeAttachments(_ chosen: Set<UUID>) {
+        guard !isSaving else {
+            showNotice("Mizzle Vault is still saving. Try again in a moment.")
+            return
+        }
+        let ids = Set(content.files.flatMap { $0 }.map(\.id)).intersection(chosen)
         guard !ids.isEmpty else { return }
         var updated = content
-        let removed = updated.files[selectedTab].filter { ids.contains($0.id) }
-        updated.files[selectedTab].removeAll { ids.contains($0.id) }
         // They go to "Recently deleted" and can be restored for a while; their encrypted files stay until then.
         let now = Date()
-        for info in removed {
-            updated.trash.append(TrashedAttachment(info: info, storeName: updated.names[selectedTab], deletedAt: now))
+        for i in updated.files.indices {
+            for info in updated.files[i] where ids.contains(info.id) {
+                updated.trash.append(TrashedAttachment(info: info, storeName: updated.names[i], deletedAt: now, store: i))
+            }
+            updated.files[i].removeAll { ids.contains($0.id) }
         }
         logActivity("Deleted", "\(ids.count) attachment\(ids.count == 1 ? "" : "s") moved to Recently deleted")
         updated.activity = content.activity
@@ -18839,8 +19795,8 @@ struct ContentView: View {
                 onClose: { toolSheet = nil })
         case .wallet:
             WalletSheet(
-                items: content.wallet,
-                reminders: content.reminders,
+                items: latestContent.wallet,
+                reminders: latestContent.reminders,
                 keyData: content.attachmentKey,
                 importImages: { urls, done in importWalletImages(urls, done: done) },
                 onOpenImage: { openPhotoViewer($0, in: $1) },
@@ -18848,18 +19804,39 @@ struct ContentView: View {
                 onClose: { closeTool() })
         case .contacts:
             ContactsSheet(
-                items: content.contacts,
+                items: latestContent.contacts,
                 onSave: { saveContacts($0) },
                 onClose: { closeTool() })
+        case .attachments:
+            AttachmentsSheet(
+                rows: AttachmentRow.all(files: content.files, stores: content.names),
+                stores: content.names,
+                saving: isSaving,
+                thumbnail: { thumbs.thumbnail(for: $0) },
+                onOpen: { info in
+                    if info.isVideo { playVideo(info) }
+                    else if info.canPreview { openPreview(info) }
+                    else { showNotice("\(info.name) can't be previewed here. Export it to open it in another app.") }
+                },
+                onGoToStore: { row in
+                    guard content.names.indices.contains(row.storeIndex) else { return }
+                    closeTool()
+                    selectTab(row.storeIndex)
+                    selectedAttachmentIDs = [row.id]
+                },
+                onExport: { exportAttachments($0) },
+                onMove: { moveAttachments($0, to: $1) },
+                onRemove: { removeAttachments(Set($0)) })
         case .bookmarks:
             BookmarksSheet(
                 items: content.bookmarks,
+                start: latestContent.bookmarks,
                 onSave: { saveBookmarks($0) },
                 onOpen: { url in NSWorkspace.shared.open(url) },
                 onClose: { closeTool() })
         case .vehicles:
             VehiclesSheet(
-                items: content.vehicles,
+                items: latestContent.vehicles,
                 files: content.files.enumerated().flatMap { index, list in
                     list.map { VehicleFileRef(info: $0, store: content.names.indices.contains(index) ? content.names[index] : "") }
                 },
@@ -18881,7 +19858,14 @@ struct ContentView: View {
         case .backups:
             BackupSheet(
                 canVerify: mode == .unlocked && !VaultSession.shared.decoyMode,
-                onVerify: { url, done in verifyBackup(url, done) },
+                expected: content.storedFiles,
+                saving: isSaving,
+                onVerify: { url, report in verifyBackup(url, report) },
+                onQuickCheck: { url in
+                    guard mode == .unlocked, !VaultSession.shared.decoyMode else { return nil }
+                    return BackupManager.quickCheck(version: url, password: sessionPassword, second: sessionSecond)
+                },
+                canRestoreNow: { !isSaving && toolSheet?.id == ToolSheet.backups.id },
                 onRestored: { backupRestored() },
                 onBackedUp: { logActivity("Backup", $0) },
                 onClose: { toolSheet = nil })
@@ -18920,7 +19904,8 @@ struct ContentView: View {
                 onClose: { toolSheet = nil })
         case .notes:
             NotesSheet(
-                initial: content.notes,
+                initial: latestContent.notes,
+                stored: Set(content.notes.map { $0.id }),
                 onSave: { notes in saveNotes(notes) },
                 onExported: { logActivity("Export", $0) },
                 onClose: { closeTool() })
@@ -19028,7 +20013,7 @@ struct ContentView: View {
                 || fm.fileExists(atPath: Vault.attachmentsFolder.appendingPathComponent("\(info.id.uuidString).mzatt").path)
         }
         return content.albums.contains { $0.photos.contains(where: old) }
-            || content.trash.contains { $0.storeName.hasPrefix("Photos: ") && old($0.info) }
+            || content.trash.contains { $0.isPhoto && old($0.info) }
     }
 
     private func migratePhotoFiles() {
@@ -19058,7 +20043,7 @@ struct ContentView: View {
                 for a in updated.albums.indices {
                     for p in updated.albums[a].photos.indices { move(&updated.albums[a].photos[p]) }
                 }
-                for t in updated.trash.indices where updated.trash[t].storeName.hasPrefix("Photos: ") {
+                for t in updated.trash.indices where updated.trash[t].isPhoto {
                     move(&updated.trash[t].info)
                 }
                 do { try Vault.save(content: updated, password: password, second: second); return updated }
@@ -19073,21 +20058,14 @@ struct ContentView: View {
     // MARK: More photo tools
 
     private func snapshotPhotos(_ label: String) {
-        photoUndo = PhotoUndoSnapshot(label: label, albums: content.albums, trash: content.trash)
+        photoUndo = PhotoUndoSnapshot(label: label, albums: content.albums)
     }
 
-    /// Puts the albums back as they were before the last change. Pictures whose files are gone are left out.
+    /// Puts the albums back as they were before the last change. Attachments in "Recently deleted" stay there.
     private func undoPhotoChange() {
         guard mode == .unlocked, !isSaving, let snap = photoUndo else { return }
         var updated = content
-        let fm = FileManager.default
-        func alive(_ info: AttachmentInfo) -> Bool { fm.fileExists(atPath: Vault.blobURL(for: info.id).path) }
-        updated.albums = snap.albums.map { album in
-            var a = album
-            a.photos = album.photos.filter(alive)
-            return a
-        }
-        updated.trash = snap.trash.filter { alive($0.info) }
+        updated.undoAlbums(snap.albums)
         photoUndo = nil
         persist(updated, history: false) { showNotice("Undid: \(snap.label).") }
     }
@@ -19236,6 +20214,7 @@ struct ContentView: View {
         guard panel.runModal() == .OK, let folder = panel.url else { return }
         busyMessage = "Backing up photos\u{2026}"
         errorMessage = nil
+        let photos = content.albums.flatMap { $0.photos }
         isSaving = true
         Task { @MainActor in
             let result = await Task.detached(priority: .userInitiated) { () -> (copied: Int, problems: Int, error: String?) in
@@ -19249,17 +20228,18 @@ struct ContentView: View {
                     try fm.copyItem(at: vaultFile, to: dest.appendingPathComponent(vaultFile.lastPathComponent))
                     let source = Vault.photosFolder
                     let target = dest.appendingPathComponent(source.lastPathComponent, isDirectory: true)
+                    if fm.fileExists(atPath: source.path) { try fm.copyItem(at: source, to: target) }
+                    try fm.createDirectory(at: target, withIntermediateDirectories: true)
+                    // Every photo the vault lists must be in the copy, as big as the original. A photo that is still
+                    // among the attachments is copied too.
                     var copied = 0
                     var problems = 0
-                    if fm.fileExists(atPath: source.path) {
-                        try fm.copyItem(at: source, to: target)
-                        // Compare: every file must be there with the same size.
-                        let names = (try? fm.contentsOfDirectory(atPath: source.path)) ?? []
-                        for name in names {
-                            let a = (try? fm.attributesOfItem(atPath: source.appendingPathComponent(name).path)[.size] as? Int) ?? nil
-                            let b = (try? fm.attributesOfItem(atPath: target.appendingPathComponent(name).path)[.size] as? Int) ?? nil
-                            if a != nil && a == b { copied += 1 } else { problems += 1 }
-                        }
+                    for photo in photos {
+                        let original = Vault.blobURL(for: photo.id)
+                        let copy = target.appendingPathComponent(original.lastPathComponent)
+                        if Vault.fileSize(copy) < 0 { try? fm.copyItem(at: original, to: copy) }
+                        let size = Vault.fileSize(copy)
+                        if size >= max(photo.size, 1) && size == Vault.fileSize(original) { copied += 1 } else { problems += 1 }
                     }
                     return (copied, problems, nil)
                 } catch {
@@ -19270,9 +20250,9 @@ struct ContentView: View {
                 if let error = result.error {
                     errorMessage = "The backup failed: \(error)"
                 } else if result.problems > 0 {
-                    errorMessage = "Backed up \(result.copied) files, but \(result.problems) did not match the originals. Try again."
+                    errorMessage = "Backed up \(result.copied) photos, but \(result.problems) \(result.problems == 1 ? "is" : "are") missing or didn\u{2019}t copy properly. Tools > Check vault integrity shows which."
                 } else {
-                    showNotice("Backed up \(result.copied) photo files to \"\(folder.lastPathComponent)\" and checked the copy.")
+                    showNotice("Backed up \(result.copied) photo\(result.copied == 1 ? "" : "s") to \"\(folder.lastPathComponent)\" and checked the copy.")
                 }
             }
             isSaving = false
@@ -19353,7 +20333,7 @@ struct ContentView: View {
             }.value
             if mode != .locked {
                 if let updated = outcome.content {
-                    photoUndo = PhotoUndoSnapshot(label: "Find similar photos", albums: base.albums, trash: base.trash)
+                    photoUndo = PhotoUndoSnapshot(label: "Find similar photos", albums: base.albums)
                     content = updated
                     showNotice("Moved \(outcome.moved) look-alike photo\(outcome.moved == 1 ? "" : "s") (\(outcome.groups) set\(outcome.groups == 1 ? "" : "s")) into the Similar photos album.")
                 } else if let error = outcome.error {
@@ -19510,7 +20490,7 @@ struct ContentView: View {
             }.value
             if mode != .locked {
                 if let updated = outcome.content {
-                    photoUndo = PhotoUndoSnapshot(label: "Find duplicates", albums: base.albums, trash: base.trash)
+                    photoUndo = PhotoUndoSnapshot(label: "Find duplicates", albums: base.albums)
                     content = updated
                     if outcome.moved == 0 {
                         showNotice("Matched the photos already in Duplicates with their originals.")
@@ -19555,7 +20535,7 @@ struct ContentView: View {
         let album = updated.albums.remove(at: i)
         let now = Date()
         for photo in album.photos {
-            updated.trash.append(TrashedAttachment(info: photo, storeName: "Photos: " + album.name, deletedAt: now))
+            updated.trash.append(TrashedAttachment(info: photo, storeName: "Photos: " + album.name, deletedAt: now, album: album.id))
         }
         persist(updated, history: false)
     }
@@ -19569,7 +20549,8 @@ struct ContentView: View {
         for a in updated.albums.indices {
             let gone = updated.albums[a].photos.filter { ids.contains($0.id) }
             for photo in gone {
-                updated.trash.append(TrashedAttachment(info: photo, storeName: "Photos: " + updated.albums[a].name, deletedAt: now))
+                updated.trash.append(TrashedAttachment(info: photo, storeName: "Photos: " + updated.albums[a].name,
+                                                       deletedAt: now, album: updated.albums[a].id))
                 removed += 1
             }
             updated.albums[a].photos.removeAll { ids.contains($0.id) }
@@ -19583,7 +20564,6 @@ struct ContentView: View {
     private func movePhotos(_ ids: Set<UUID>, to albumID: UUID) {
         guard mode == .unlocked, !isSaving, !ids.isEmpty,
               content.albums.contains(where: { $0.id == albumID }) else { return }
-        snapshotPhotos("Move photos")
         var updated = content
         var moving: [AttachmentInfo] = []
         for a in updated.albums.indices where updated.albums[a].id != albumID {
@@ -19592,6 +20572,7 @@ struct ContentView: View {
         }
         guard !moving.isEmpty, let target = updated.albums.firstIndex(where: { $0.id == albumID }) else { return }
         updated.albums[target].photos += moving
+        snapshotPhotos("Move photos")
         persist(updated, history: false)
     }
 
@@ -19637,6 +20618,13 @@ struct ContentView: View {
         }
     }
 
+    private func photosAddedText(_ result: Vault.ImportResult) -> String? {
+        var parts: [String] = []
+        if result.added > 0 { parts.append("Added \(result.added) photo\(result.added == 1 ? "" : "s").") }
+        if result.repaired > 0 { parts.append("Put back the lost file\(result.repaired == 1 ? "" : "s") of \(result.repaired) photo\(result.repaired == 1 ? "" : "s") you already had.") }
+        return parts.isEmpty ? nil : parts.joined(separator: " ")
+    }
+
     private func addPhotos(_ urls: [URL], to albumID: UUID, done: (() -> Void)? = nil) {
         guard mode == .unlocked, !isSaving, content.albums.contains(where: { $0.id == albumID }) else { done?(); return }
         tracker.last = Date()
@@ -19654,8 +20642,9 @@ struct ContentView: View {
                 if result.added > 0 {
                     content = result.content
                     photoUndo = nil
-                    showNotice("Added \(result.added) photo\(result.added == 1 ? "" : "s").")
                 }
+                if result.repaired > 0 { PhotoThumbCache.shared.removeAll() }
+                if let text = photosAddedText(result) { showNotice(text) }
                 errorMessage = result.message
             }
             isSaving = false
@@ -19905,7 +20894,7 @@ struct ContentView: View {
                 if passwordsEditing {
                     Button("Copy") { copySelectedText() }
                         .help("Copies the text you have selected in the editor")
-                    Button("Cancel") { passwordsEditing = false; passwordsDraft = "" }
+                    Button("Cancel", action: cancelPasswordsEdit)
                         .keyboardShortcut(.cancelAction)
                     Button("Save") { savePasswords(close: false) }
                         .keyboardShortcut("s", modifiers: .command)
@@ -20187,26 +21176,7 @@ struct ContentView: View {
     private func restoreFromTrash(_ ids: [UUID]) {
         guard mode == .unlocked, !isEditing, !isSaving else { return }
         var updated = content
-        var restored = 0
-        for id in ids {
-            guard let position = updated.trash.firstIndex(where: { $0.id == id }) else { continue }
-            let item = updated.trash.remove(at: position)
-            if item.storeName.hasPrefix("Photos: ") {
-                // A photo goes back into its album (made again if it was deleted).
-                let albumName = String(item.storeName.dropFirst("Photos: ".count))
-                if let a = updated.albums.firstIndex(where: { $0.name == albumName }) {
-                    updated.albums[a].photos.append(item.info)
-                } else {
-                    updated.albums.append(PhotoAlbum(name: albumName, photos: [item.info]))
-                }
-                restored += 1
-                continue
-            }
-            // Back into the store it came from (by name), or the current store if that one is gone.
-            let target = updated.names.firstIndex(of: item.storeName) ?? selectedTab
-            updated.files[target].append(item.info)
-            restored += 1
-        }
+        let restored = updated.restoreFromTrash(ids, fallback: selectedTab)
         guard restored > 0 else { return }
         persist(updated) {
             indexAttachmentContents(in: content)
@@ -20295,6 +21265,10 @@ struct ContentView: View {
             errorMessage = "Could not read that file."
             return
         }
+        guard !CSVImport.hasOpenQuote(text) else {
+            errorMessage = "Nothing was imported. A quotation mark in that file is never closed, so some rows would be lost. Export it again from your password manager."
+            return
+        }
         let result = CSVImport.format(CSVImport.parse(text))
         guard result.count > 0 else {
             errorMessage = "No entries were found in that file."
@@ -20303,6 +21277,24 @@ struct ContentView: View {
         errorMessage = nil
         pendingCSVName = url.lastPathComponent
         pendingCSV = result
+    }
+
+    private var csvImportText: String {
+        guard let result = pendingCSV else { return "" }
+        var parts: [String] = []
+        if result.logins.isEmpty {
+            parts.append("The columns were not recognised, so the rows are added to the store\u{2019}s text as plain, visible text.")
+        }
+        if !result.ignored.isEmpty {
+            parts.append("Not imported, because logins have no place for \(result.ignored.count == 1 ? "it" : "them"): \(result.ignored.prefix(8).joined(separator: ", "))\(result.ignored.count > 8 ? " and \(result.ignored.count - 8) more" : "").")
+        }
+        let here = content.entries.indices.contains(selectedTab) ? content.entries[selectedTab] : []
+        let again = CSVImport.repeats(result.logins, in: here)
+        if again > 0 {
+            parts.append("\(again) \(again == 1 ? "is" : "are") already in this store and would be there twice.")
+        }
+        parts.append("\u{201C}\(pendingCSVName)\u{201D} is not encrypted. After importing, delete that file (and empty the Trash) so the passwords do not stay on disk in plain text.")
+        return parts.joined(separator: "\n\n")
     }
 
     private func commitCSVImport() {
@@ -20334,6 +21326,13 @@ struct ContentView: View {
     }
 
     // MARK: Find and replace while editing
+
+    /// The text before and after the last "Replace all", so it can be put back until something else is typed.
+    private struct ReplaceUndo {
+        let store: Int
+        let before: String
+        let after: String
+    }
 
     private func literalRanges(_ term: String, in ns: NSString) -> [NSRange] {
         var options: NSString.CompareOptions = [.literal]
@@ -20371,8 +21370,14 @@ struct ContentView: View {
             guard let expression = try? NSRegularExpression(pattern: findText,
                                                             options: findCaseSensitive ? [] : [.caseInsensitive]) else { return }
             let whole = NSRange(location: 0, length: ns.length)
-            count = expression.matches(in: text, range: whole).filter { $0.range.length > 0 }.count
-            result = expression.stringByReplacingMatches(in: text, options: [], range: whole, withTemplate: replaceText)
+            // Exactly the matches that are counted and highlighted: a pattern can also match "nothing", which is left alone.
+            let found = expression.matches(in: text, range: whole).filter { $0.range.length > 0 }
+            count = found.count
+            let mutable = NSMutableString(string: text)
+            for match in found.reversed() {
+                mutable.replaceCharacters(in: match.range, with: expression.replacementString(for: match, in: text, offset: 0, template: replaceText))
+            }
+            result = mutable as String
         } else {
             let ranges = literalRanges(findText, in: ns)
             count = ranges.count
@@ -20382,6 +21387,7 @@ struct ContentView: View {
         }
         guard count > 0 else { return }
         draftTextBinding.wrappedValue = result
+        replaceUndo = ReplaceUndo(store: selectedTab, before: text, after: result)
         showNotice("Replaced \(count) match\(count == 1 ? "" : "es"). Press Save to keep it, or Cancel to drop it.")
     }
 
@@ -20407,6 +21413,13 @@ struct ContentView: View {
             }
             Button("Replace all", action: replaceAllInDraft)
                 .disabled(findText.isEmpty || matches == 0)
+            if let last = replaceUndo, last.store == selectedTab, last.after == activeDraftText {
+                Button("Undo replace") {
+                    draftTextBinding.wrappedValue = last.before
+                    replaceUndo = nil
+                }
+                .help("Puts back the text as it was just before Replace all")
+            }
             Button { showFindReplace = false } label: { Image(systemName: "xmark.circle.fill") }
                 .buttonStyle(.borderless)
                 .foregroundStyle(.secondary)
@@ -20495,6 +21508,7 @@ extension Notification.Name {
     static let mizzlePanicLock = Notification.Name("com.mizzle.panicLock")
     /// Requests that Mizzle's main window carries out (so they always use its current state).
     static let mizzleSaveVaultPassword = Notification.Name("com.mizzle.saveVaultPassword")
+    static let mizzleSaveBeforeQuit = Notification.Name("com.mizzle.saveBeforeQuit")
     static let mizzleSaveOpenEdits = Notification.Name("com.mizzle.saveOpenEdits")
 }
 

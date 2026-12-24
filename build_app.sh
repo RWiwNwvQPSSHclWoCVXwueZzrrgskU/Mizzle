@@ -25,7 +25,7 @@ EXEC_NAME="MizzleVault"
 ICON_NAME="Mizzle"
 # Still the ID from when the app was called Mizzle, on purpose: your settings are kept under it.
 BUNDLE_ID="com.example.Mizzle"
-VERSION="1.2"
+VERSION="1.3"
 MIN_MACOS="13.0"
 
 if [ ! -f "$SOURCE" ]; then
